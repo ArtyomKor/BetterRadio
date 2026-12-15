@@ -12,7 +12,7 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "1.3";
+        public override string Version => "1.3.0";
         public override string Description => "Внутриигровое радио: Яндекс Музыка и Spotify";
         public override Game SupportedGames => Game.MySummerCar_And_MyWinterCar;
 

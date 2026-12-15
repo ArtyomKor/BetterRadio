@@ -20,6 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify release tag matches mod version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          mod_version=$(sed -n 's/.*public override string Version => "\([^"]*\)".*/\1/p' src/BetterRadio.cs)
+          asm_version=$(sed -n 's/.*AssemblyVersion("\([^"]*\)").*/\1/p' src/Properties/AssemblyInfo.cs)
+          echo "Tag: $tag; Mod.Version: $mod_version; AssemblyVersion: $asm_version"
+          test -n "$mod_version"
+          test "$tag" = "$mod_version"
+          test "$asm_version" = "$tag.0"
+
       - name: Compute image name and content tag
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build"

@@ -140,6 +140,17 @@ CI (`.github/workflows/`):
 4. Настройте радио машины на **76–78 МГц** (Яндекс) или **86–88 МГц** (Spotify). На домашнем стерео/бумбоксе и портативном радио переключайте каналы кнопкой/ручкой до `YANDEX` и `SPOTIFY`.
 5. Пропуск трека — кнопкой в настройках или клавишей **F6** (переназначается в кейбиндах MSCLoader).
 
+## Автообновление (встроенный механизм MSCLoader)
+
+BetterRadio использует встроенный механизм самообновления MSCLoader (MSCLoader 1.3+); свой апдейтер внутри мода не нужен. `Mod.Version` в `src/BetterRadio.cs` и `AssemblyVersion`/`AssemblyFileVersion` в `src/Properties/AssemblyInfo.cs` должны быть корректными версиями через точку и совпадать с тегом релиза (сейчас `1.3.0`); `build.yml` проверяет это для тегов `v*`.
+
+Разовая настройка (для автора мода, нужен Steam):
+1. Войдите через Steam на <http://my-summer-car.ovh/manage/> и вставьте команду авторизации с сайта в консоль MSCLoader (`~` в главном меню).
+2. С текущим `BetterRadio.dll` в `Mods` один раз выполните `metadata create BetterRadio`, чтобы зарегистрировать метаданные мода на сервере MSCLoader.
+3. Для каждого нового релиза: поднимите `Version` в `src/BetterRadio.cs` и `AssemblyVersion`/`AssemblyFileVersion` в `src/Properties/AssemblyInfo.cs`, соберите `BetterRadio.dll`, запустите игру и выполните `metadata update BetterRadio`; выберите **Upload Updated Mod**, чтобы загрузить текущую DLL как zip самообновления (`Update Mod version only` обновляет только номер версии, если на сайте настроены ссылки).
+
+После этого MSCLoader сам проверяет обновления при запуске / во вкладке **Updates**, скачивает и применяет обновление при следующем перезапуске игры. Ассет GitHub Release остаётся для ручной загрузки; автообновление в игре раздаётся через сервер метаданных MSCLoader.
+
 ## Путь аудиоданных
 
 ```

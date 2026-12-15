@@ -26,6 +26,9 @@ jobs:
     name: Build and push build image
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
     env:
       GAME_REFS_TOKEN: ${{ secrets.GAME_REFS_TOKEN }}
       GAME_REFS_REPO: ${{ vars.GAME_REFS_REPO }}
@@ -64,13 +67,14 @@ jobs:
           done
 
       - name: Compute image name and content tag
+        id: meta
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build"
           TAG=$(cat Dockerfile .dockerignore docker/build.sh native/Cargo.toml native/Cargo.lock \
             tests/ReferenceStubs/Directory.Build.props tests/ReferenceStubs/UnityEngine/UnityEngine.csproj \
             | sha256sum | cut -c1-12)
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-          echo "IMAGE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -87,35 +91,32 @@ jobs:
           context: .
           push: true
           tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke build inside fresh container
+  smoke:
+    name: Smoke build inside fresh build image
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ${{ needs.image.outputs.image }}:${{ needs.image.outputs.tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      BETTERRADIO_WORKDIR: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build inside build image
         env:
           YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
           YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
-        run: |
-          docker pull "$IMAGE:$IMAGE_TAG"
-          cid=$(docker create \
-            -e YANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" \
-            -e YANDEX_CLIENT_SECRET="$YANDEX_CLIENT_SECRET" \
-            -e SPOTIFY_CLIENT_ID="$SPOTIFY_CLIENT_ID" \
-            "$IMAGE:$IMAGE_TAG")
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          tar --exclude=.git --exclude=out --exclude=bin --exclude=obj --exclude=target \
-            --exclude=game-refs --exclude=game-refs-repo -cf - . | docker cp - "$cid:/work"
-          docker start -a "$cid" || true
-          code=$(docker wait "$cid")
-          if [ "$code" -ne 0 ]; then
-            echo "::error::Smoke build failed with exit code $code"
-            exit "$code"
-          fi
-          mkdir -p out
-          docker cp "$cid:/work/out/BetterRadio.dll" out/BetterRadio.dll
-          ls -l out/BetterRadio.dll
+        run: build-betterradio
 
       - name: Upload container-built mod
         uses: actions/upload-artifact@v5

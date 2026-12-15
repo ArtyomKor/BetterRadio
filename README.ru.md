@@ -88,12 +88,35 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
-- **build.yml** (windows-latest): собирает native-ядро, упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release на тегах `v*`, когда доступны реальные DLL игры.
+- **build.yml** (windows-latest): собирает native-ядро, упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release на тегах `v*`. Если задан `GAME_REFS_TOKEN`, сборка использует реальные DLL игры из приватного репозитория (готовый для игры DLL); без него workflow компилирует против API-заглушек только для проверки компиляции и не публикует релиз.
 
-Секреты GitHub Actions:
+### Автоматическая сборка релиза на GitHub
 
-- **`YANDEX_CLIENT_ID`**, **`YANDEX_CLIENT_SECRET`** — креды Android-клиента Яндекс Музыки, передаваемые в сборку native-ядра. Если их нет, workflow всё равно проходит, но предупреждает, что вход в Яндекс в artifact отключён.
-- **`GAME_REFS_ZIP_BASE64`** (опционально) — base64-архив ZIP с `UnityEngine.dll`, `MSCLoader.dll` и `PlayMaker.dll` из игры (не коммитить их). Без секрета сборка использует API-заглушки и даёт artifact только для проверки компиляции.
+На GitHub-hosted раннерах нет managed-сборок игры, а размер секретов GitHub Actions ограничен 48 КБ — нужные DLL не помещаются даже в ZIP + base64. Поэтому они один раз кладутся в отдельный **приватный** репозиторий, откуда workflow скачивает их по read-only токену:
+
+1. Создайте приватный репозиторий `<owner>/BetterRadio-game-refs` (или другое имя и задайте переменную репозитория `GAME_REFS_REPO` = `owner/repo`). Упакуйте DLL игры в `game-refs.zip` и загрузите архив в корень репозитория в ветку по умолчанию:
+
+   ```powershell
+   $managed = "C:\PATH\TO\My Winter Car\mywintercar_Data\Managed"
+   $stage = "$env:TEMP\BetterRadio-game-refs"
+   New-Item -ItemType Directory -Force $stage | Out-Null
+   Copy-Item "$managed\UnityEngine.dll", "$managed\MSCLoader.dll", "$managed\PlayMaker.dll" $stage
+   Compress-Archive -Path "$stage\*.dll" -DestinationPath "game-refs.zip" -Force
+   ```
+
+2. Создайте **fine-grained personal access token** с доступом только к `BetterRadio-game-refs` и правом **Contents: Read-only**.
+3. В основном репозитории откройте **Settings → Secrets and variables → Actions** и добавьте:
+   - секрет **`GAME_REFS_TOKEN`** — fine-grained токен из шага 2;
+   - секреты **`YANDEX_CLIENT_ID`** и **`YANDEX_CLIENT_SECRET`** — креды Android-клиента Яндекс Музыки (встраиваются в native-ядро при сборке).
+4. Откройте **Settings → Actions → General → Workflow permissions** и разрешите **Read and write permissions** (нужно для создания GitHub Release).
+5. Отправьте тег версии:
+
+   ```powershell
+   git tag v1.3.0
+   git push origin v1.3.0
+   ```
+
+   `build.yml` собирает `radio_core`, встраивает его в `BetterRadio.dll`, скомпилированный против реальных DLL игры, загружает artifact и прикрепляет `BetterRadio.dll` к GitHub Release этого тега. Сборка тега упадёт, если не заданы `GAME_REFS_TOKEN` или креды Яндекса.
 
 ## Использование
 

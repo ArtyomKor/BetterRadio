@@ -88,12 +88,35 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): builds `native/`, builds Unity/MSCLoader/PlayMaker stubs from `tests/ReferenceStubs`, compiles the mod against them.
-- **build.yml** (windows-latest): builds native core, packs/embeds it, builds `BetterRadio.dll`, uploads artifact, attaches to GitHub Release on `v*` tags when real game references are available.
+- **build.yml** (windows-latest): builds native core, packs/embeds it, builds `BetterRadio.dll`, uploads artifact, and attaches it to GitHub Release on `v*` tags. With `GAME_REFS_TOKEN` set, the build uses the real game assemblies from a private references repository (release-ready DLL); without it, the workflow compiles against API stubs for a compile check only and refuses to publish a release.
 
-GitHub Actions secrets:
+### Automated GitHub release build
 
-- **`YANDEX_CLIENT_ID`**, **`YANDEX_CLIENT_SECRET`** — Yandex Music Android client credentials passed to the native core build. If missing, the workflow still succeeds but warns that Yandex login is disabled in the artifact.
-- **`GAME_REFS_ZIP_BASE64`** (optional) — base64-encoded ZIP containing the game's `UnityEngine.dll`, `MSCLoader.dll` and `PlayMaker.dll` (do not commit them). Without the secret the build uses API stubs and produces a compile-check-only artifact.
+GitHub-hosted runners do not contain the game's managed assemblies, and GitHub Actions secrets are limited to 48 KB — the required DLLs do not fit even when zipped and base64-encoded. Store them once in a separate **private** repository and let the workflow download them with a read-only token:
+
+1. Create a private repository `<owner>/BetterRadio-game-refs` (or use another name and set the repository variable `GAME_REFS_REPO` to `owner/repo`). Package the game assemblies into `game-refs.zip` and upload it to the repository root on the default branch:
+
+   ```powershell
+   $managed = "C:\PATH\TO\My Winter Car\mywintercar_Data\Managed"
+   $stage = "$env:TEMP\BetterRadio-game-refs"
+   New-Item -ItemType Directory -Force $stage | Out-Null
+   Copy-Item "$managed\UnityEngine.dll", "$managed\MSCLoader.dll", "$managed\PlayMaker.dll" $stage
+   Compress-Archive -Path "$stage\*.dll" -DestinationPath "game-refs.zip" -Force
+   ```
+
+2. Create a **fine-grained personal access token** with access to only `BetterRadio-game-refs` and repository permission **Contents: Read-only**.
+3. In the main repository open **Settings → Secrets and variables → Actions** and add:
+   - secret **`GAME_REFS_TOKEN`** — the fine-grained token from step 2;
+   - secret **`YANDEX_CLIENT_ID`** and **`YANDEX_CLIENT_SECRET`** — Yandex Music Android client credentials (embedded into the native core at build time).
+4. Open **Settings → Actions → General → Workflow permissions** and allow **Read and write permissions** (needed to create the GitHub Release).
+5. Push a version tag:
+
+   ```powershell
+   git tag v1.3.0
+   git push origin v1.3.0
+   ```
+
+   `build.yml` builds `radio_core`, embeds it into `BetterRadio.dll` compiled against the real game DLLs, uploads the artifact, and attaches `BetterRadio.dll` to the GitHub Release for the tag. A tag build fails if `GAME_REFS_TOKEN` or the Yandex credentials are missing.
 
 ## Usage
 

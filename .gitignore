@@ -1,5 +1,6 @@
-# Visual Studio / build outputs
+# IDE / build outputs
 .vs/
+.idea/
 bin/
 obj/
 lib/

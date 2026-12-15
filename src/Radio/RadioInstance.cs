@@ -13,6 +13,29 @@ namespace BetterRadio
         public Transform Root;
         public string CurrentService = "";
         public float LastTune = -1f;
+        /// <summary>Домашний стерео/бумбокс (каналы переключаются кнопкой, без ручки частоты).</summary>
+        public bool IsBoombox;
+        /// <summary>Портативное радио (предмет radio(itemx)/radio(Clone)).</summary>
+        public bool IsPortable;
+
+        /// <summary>
+        /// Включено ли радио: PlayMaker FSM ручки громкости/настройки остаётся
+        /// в состоянии OFF/Off, когда приёмник выключен (при этом Tune может
+        /// по-прежнему указывать на 76 МГц).
+        /// </summary>
+        public bool IsPoweredOn()
+        {
+            if (IsBoombox || IsPortable) return true;
+            if (TunerFsm == null) return false;
+            if (VolumeFsm != null && IsOffState(VolumeFsm.ActiveStateName)) return false;
+            if (IsOffState(TunerFsm.ActiveStateName)) return false;
+            return true;
+        }
+
+        private static bool IsOffState(string stateName)
+        {
+            return stateName == "OFF" || stateName == "Off" || stateName == "off";
+        }
 
         public float ReadTune()
         {

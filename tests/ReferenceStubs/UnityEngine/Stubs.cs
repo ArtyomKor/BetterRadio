@@ -51,6 +51,7 @@ namespace UnityEngine
         public Transform root { get { return this; } }
         public Vector3 position { get; set; }
         public Vector3 localPosition { get; set; }
+        public Transform Find(string name) { return null; }
         public void SetParent(Transform parent, bool worldPositionStays) { }
         public IEnumerator GetEnumerator() { return new List<Transform>().GetEnumerator(); }
     }
@@ -63,6 +64,35 @@ namespace UnityEngine
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3 { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }; }
         public static float Distance(Vector3 a, Vector3 b) { return (a - b).magnitude; }
+    }
+
+    public struct Ray { }
+
+    public class Collider : Component { }
+
+    public struct RaycastHit
+    {
+        public Collider collider { get { return null; } }
+    }
+
+    public static class Physics
+    {
+        public static bool Raycast(Ray ray, out RaycastHit hitInfo, float maxDistance)
+        {
+            hitInfo = new RaycastHit();
+            return false;
+        }
+    }
+
+    public static class Input
+    {
+        public static Vector3 mousePosition { get { return new Vector3(); } }
+        public static bool GetMouseButtonDown(int button) { return false; }
+    }
+
+    public class TextMesh : Component
+    {
+        public string text { get; set; }
     }
 
     public static class Mathf
@@ -107,6 +137,7 @@ namespace UnityEngine
     public class Camera : Behaviour
     {
         public static Camera main { get { return null; } }
+        public Ray ScreenPointToRay(Vector3 position) { return new Ray(); }
     }
 
     public static class Application

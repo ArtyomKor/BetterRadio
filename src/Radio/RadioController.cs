@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HutongGames.PlayMaker;
 using MSCLoader;
 using UnityEngine;
 
@@ -24,6 +25,8 @@ namespace BetterRadio
 
         private Authorization _auth = new Authorization();
         private readonly List<RadioInstance> _radios = new List<RadioInstance>();
+        private readonly List<BoomboxRadio> _boomboxes = new List<BoomboxRadio>();
+        private readonly List<PortableRadio> _portables = new List<PortableRadio>();
         private readonly NativeRadioOutput _nativeOutput = new NativeRadioOutput();
 
         private float _nextScanTime = 0f;
@@ -68,6 +71,8 @@ namespace BetterRadio
                     _nextScanTime = Time.time + ScanIntervalSeconds;
                     bool activeRemoved;
                     RadioScanner.Scan(_radios, _activeRadio, out activeRemoved);
+                    ScanBoomboxes();
+                    ScanPortables();
                     if (activeRemoved) StopActiveStream();
                     _nativeOutput.Refresh();
                 }
@@ -89,8 +94,112 @@ namespace BetterRadio
 
         void LateUpdate()
         {
-            try { _nativeOutput.Enforce(); }
+            try
+            {
+                UpdateBoomboxes();
+                UpdatePortables();
+                _nativeOutput.Enforce();
+            }
             catch { }
+        }
+
+        private void ScanBoomboxes()
+        {
+            var allFsms = PlayMakerFSM.FsmList;
+            if (allFsms == null) return;
+
+            for (int i = _boomboxes.Count - 1; i >= 0; i--)
+            {
+                if (_boomboxes[i] == null || _boomboxes[i].ChangeChannelFsm == null)
+                    _boomboxes.RemoveAt(i);
+            }
+
+            foreach (var fsm in allFsms)
+            {
+                if (fsm == null || fsm.gameObject == null) continue;
+                if (fsm.gameObject.hideFlags != HideFlags.None) continue;
+                if (fsm.FsmName != "ChangeChannel") continue;
+
+                bool tracked = false;
+                for (int i = 0; i < _boomboxes.Count; i++)
+                {
+                    if (_boomboxes[i].ChangeChannelFsm == fsm) { tracked = true; break; }
+                }
+                if (tracked) continue;
+
+                BoomboxRadio boombox = BoomboxRadio.TryCreate(fsm);
+                if (boombox != null) _boomboxes.Add(boombox);
+            }
+        }
+
+        private void UpdateBoomboxes()
+        {
+            Transform channels = _nativeOutput.ChannelsTransform;
+            for (int i = _boomboxes.Count - 1; i >= 0; i--)
+            {
+                BoomboxRadio boombox = _boomboxes[i];
+                if (boombox == null || boombox.ChangeChannelFsm == null || boombox.Root == null)
+                {
+                    _boomboxes.RemoveAt(i);
+                    continue;
+                }
+                boombox.Tick(channels);
+                if (!string.IsNullOrEmpty(boombox.SelectedService))
+                {
+                    float volume = boombox.SettingsVolume;
+                    if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
+                }
+            }
+        }
+
+        private void ScanPortables()
+        {
+            var allFsms = PlayMakerFSM.FsmList;
+            if (allFsms == null) return;
+
+            for (int i = _portables.Count - 1; i >= 0; i--)
+            {
+                if (_portables[i] == null || _portables[i].PowerFsm == null || _portables[i].Root == null)
+                    _portables.RemoveAt(i);
+            }
+
+            foreach (var fsm in allFsms)
+            {
+                if (fsm == null || fsm.gameObject == null) continue;
+                if (fsm.gameObject.hideFlags != HideFlags.None) continue;
+                if (fsm.FsmName != "Knob") continue;
+                if (fsm.gameObject.name != "Power") continue;
+
+                bool tracked = false;
+                for (int i = 0; i < _portables.Count; i++)
+                {
+                    if (_portables[i].PowerFsm == fsm) { tracked = true; break; }
+                }
+                if (tracked) continue;
+
+                PortableRadio portable = PortableRadio.TryCreate(fsm);
+                if (portable != null) _portables.Add(portable);
+            }
+        }
+
+        private void UpdatePortables()
+        {
+            Transform channels = _nativeOutput.ChannelsTransform;
+            for (int i = _portables.Count - 1; i >= 0; i--)
+            {
+                PortableRadio portable = _portables[i];
+                if (portable == null || portable.PowerFsm == null || portable.Root == null)
+                {
+                    _portables.RemoveAt(i);
+                    continue;
+                }
+                portable.Tick(channels);
+                if (!string.IsNullOrEmpty(portable.SelectedService))
+                {
+                    float volume = portable.SettingsVolume;
+                    if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
+                }
+            }
         }
 
         void OnDestroy()
@@ -134,10 +243,16 @@ namespace BetterRadio
             string bestService = "";
             float bestDist = float.MaxValue;
 
+            Transform channels = _nativeOutput.ChannelsTransform;
             foreach (var radio in _radios)
             {
                 if (radio == null || radio.TunerFsm == null || radio.Root == null) continue;
                 if (!radio.Root.gameObject.activeInHierarchy) continue;
+                if (!radio.IsPoweredOn()) continue;
+                // Игра использует один общий узел RADIO/RadioChannels и переносит его
+                // к динамику активного приёмника; выключенная/чужая магнитола не должна
+                // перехватывать его и играть Яндекс на штатных станциях.
+                if (channels != null && !BoomboxRadio.IsUnder(channels, radio.Root)) continue;
 
                 float tune = radio.ReadTune();
                 if (tune < 0f) continue;
@@ -172,10 +287,80 @@ namespace BetterRadio
                 }
             }
 
+            // Домашний стерео/бумбокс: отдельные станции YANDEX и SPOTIFY.
+            BoomboxRadio activeBoombox = null;
+            for (int i = 0; i < _boomboxes.Count; i++)
+            {
+                BoomboxRadio boombox = _boomboxes[i];
+                if (boombox == null || string.IsNullOrEmpty(boombox.SelectedService)) continue;
+                if (channels != null && !BoomboxRadio.IsUnder(channels, boombox.Root)) continue;
+                activeBoombox = boombox;
+                break;
+            }
+            if (activeBoombox != null)
+            {
+                string service = activeBoombox.SelectedService;
+                if (service == RadioBands.ServiceSpotify && !HasStationAuth(service) && Time.time >= _nextSpotifyWebStartTime)
+                {
+                    _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
+                    try { RustBridge.EnsureSpotifyWeb(); } catch { }
+                }
+                if (HasStationAuth(service))
+                {
+                    best = activeBoombox.Instance;
+                    bestService = service;
+                    bestDist = 0f;
+                }
+                else
+                {
+                    // Нет авторизации — возвращаем штатный канал, чтобы не держать LCD/звук в подмене.
+                    activeBoombox.CancelCustomToStandard();
+                }
+            }
+
+            // Портативное радио: отдельные станции YANDEX и SPOTIFY.
+            PortableRadio activePortable = null;
+            for (int i = 0; i < _portables.Count; i++)
+            {
+                PortableRadio portable = _portables[i];
+                if (portable == null || string.IsNullOrEmpty(portable.SelectedService)) continue;
+                if (!portable.IsPoweredOn) continue;
+                if (channels != null && !BoomboxRadio.IsUnder(channels, portable.Root)) continue;
+                activePortable = portable;
+                break;
+            }
+            if (activePortable != null)
+            {
+                string service = activePortable.SelectedService;
+                if (service == RadioBands.ServiceSpotify && !HasStationAuth(service) && Time.time >= _nextSpotifyWebStartTime)
+                {
+                    _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
+                    try { RustBridge.EnsureSpotifyWeb(); } catch { }
+                }
+                if (HasStationAuth(service))
+                {
+                    best = activePortable.Instance;
+                    bestService = service;
+                    bestDist = 0f;
+                }
+                else
+                {
+                    activePortable.CancelCustomToStandard();
+                }
+            }
+
             if (best == null)
             {
                 if (_activeRadio != null)
                 {
+                    bool stillOn = !(_activeRadio.IsBoombox || _activeRadio.IsPortable) && _activeRadio.IsPoweredOn();
+                    if (stillOn && channels != null && !BoomboxRadio.IsUnder(channels, _activeRadio.Root))
+                        stillOn = false;
+                    if (!stillOn)
+                    {
+                        StopActiveStream();
+                        return;
+                    }
                     if (_stationLostAt < 0f) _stationLostAt = Time.time;
                     if (Time.time - _stationLostAt >= StopGraceSeconds)
                         StopActiveStream();

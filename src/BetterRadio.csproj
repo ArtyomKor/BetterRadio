@@ -94,6 +94,8 @@
     <Compile Include="YandexDeviceAuth.cs" />
     <Compile Include="SimpleJson.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Radio\BoomboxRadio.cs" />
+    <Compile Include="Radio\PortableRadio.cs" />
     <Compile Include="Radio\RadioBands.cs" />
     <Compile Include="Radio\RadioInstance.cs" />
     <Compile Include="Radio\RadioScanner.cs" />

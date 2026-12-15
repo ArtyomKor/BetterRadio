@@ -48,6 +48,7 @@ namespace BetterRadio
 
         private static void OnPCMRead(float[] data)
         {
+            if (data == null) return;
             if (!_isPlaying)
             {
                 Zero(data);

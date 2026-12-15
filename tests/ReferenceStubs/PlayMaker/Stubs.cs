@@ -9,6 +9,16 @@ namespace HutongGames.PlayMaker
         public float Value { get; set; }
     }
 
+    public class FsmInt
+    {
+        public int Value { get; set; }
+    }
+
+    public class FsmBool
+    {
+        public bool Value { get; set; }
+    }
+
     public class FsmGameObject
     {
         public GameObject Value { get; set; }
@@ -17,6 +27,8 @@ namespace HutongGames.PlayMaker
     public class FsmVariables
     {
         public FsmFloat GetFsmFloat(string name) { return null; }
+        public FsmInt GetFsmInt(string name) { return null; }
+        public FsmBool GetFsmBool(string name) { return null; }
         public FsmGameObject GetFsmGameObject(string name) { return null; }
     }
 
@@ -24,6 +36,8 @@ namespace HutongGames.PlayMaker
     {
         public static List<PlayMakerFSM> FsmList { get { return new List<PlayMakerFSM>(); } }
         public string FsmName { get { return ""; } }
+        public string ActiveStateName { get { return ""; } }
         public FsmVariables FsmVariables { get { return new FsmVariables(); } }
+        public void SendEvent(string eventName) { }
     }
 }

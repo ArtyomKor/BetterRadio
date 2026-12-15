@@ -36,6 +36,18 @@ namespace BetterRadio
 
         public bool IsStreaming { get { return _streaming; } }
 
+        /// <summary>Родительский объект RadioChannels (общий радиотракт игры).</summary>
+        public Transform ChannelsTransform
+        {
+            get { return _static != null ? _static.transform.parent : null; }
+        }
+
+        public void SetOutputVolume(float volume)
+        {
+            if (_static == null) return;
+            _static.volume = Mathf.Clamp01(volume);
+        }
+
         public void Refresh()
         {
             if (_static != null) return;
@@ -115,7 +127,8 @@ namespace BetterRadio
                 try
                 {
                     _static.Stop();
-                    if (RadioStream.IsPlaying) _static.Play();
+                    if (RadioStream.IsPlaying)
+                        _static.Play();
                 }
                 catch { }
             }

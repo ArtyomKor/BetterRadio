@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using MSCLoader;
 using UnityEngine;
 
 namespace BetterRadio
@@ -55,11 +54,6 @@ namespace BetterRadio
                     case "StaticAntenna": _staticAntenna = src; break;
                 }
             }
-
-            if (_static != null)
-            {
-                ModConsole.Print($"[BetterRadio] Штатный радиотракт найден: Static={(_static != null)}, Channel1={(_channel1 != null)}, Folk={(_folk != null)}, StaticAntenna={(_staticAntenna != null)}");
-            }
         }
 
         public void BeginStream()
@@ -89,8 +83,6 @@ namespace BetterRadio
             _static.Stop();
             _static.Play();
             _streaming = true;
-
-            ModConsole.Print("[BetterRadio] Поток выведен через штатный радиотракт (Static).");
         }
 
         private void SaveAndDisable(AudioSource src)

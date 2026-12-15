@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using MSCLoader;
 using UnityEngine;
 using HutongGames.PlayMaker;
 
@@ -59,8 +58,6 @@ namespace BetterRadio
                     VolumeFsm = volFsm,
                     Root = rootRadio
                 });
-
-                ModConsole.Print($"[BetterRadio] Найдено радио: {rootRadio.name} (громкость: {(volFsm != null ? volFsm.gameObject.name : "нет")})");
             }
         }
 

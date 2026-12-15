@@ -27,7 +27,6 @@ namespace BetterRadio
                 return;
             }
 
-            ModConsole.Print($"[BetterRadio] Откройте {verifyUrl} и введите код: {userCode}");
             statusText.SetValue($"Введите код {userCode} на {verifyUrl}");
             Application.OpenURL(verifyUrl);
 
@@ -56,7 +55,6 @@ namespace BetterRadio
                     };
                     SaveTokensToDisk();
                     statusText.SetValue("Статус: Авторизован (Яндекс)");
-                    ModConsole.Print("[BetterRadio] Успешная авторизация в Яндексе!");
                     break;
                 }
 

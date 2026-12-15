@@ -31,11 +31,6 @@ namespace BetterRadio
         {
             authorization.LoadTokensFromDisk();
 
-            if (authorization.HasValidToken("yandex"))
-                ModConsole.Print("[BetterRadio] Яндекс Музыка активна.");
-            if (authorization.HasValidToken("spotify"))
-                ModConsole.Print("[BetterRadio] Spotify активен.");
-
             GameObject radioController = new GameObject("BetterRadioController");
             radioController.AddComponent<RadioController>();
         }

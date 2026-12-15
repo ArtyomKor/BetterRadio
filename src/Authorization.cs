@@ -77,7 +77,6 @@ namespace BetterRadio
                 }
                 sb.Append("\n}");
                 File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
-                ModConsole.Print("[BetterRadio] Токены сохранены в файл.");
             }
             catch (Exception ex)
             {
@@ -97,9 +96,6 @@ namespace BetterRadio
                 Dictionary<string, object> data = SimpleJson.ParseObject(json);
                 LoadProviderTokens("yandex", data);
                 LoadProviderTokens("spotify", data);
-
-                if (_tokens.Count > 0)
-                    ModConsole.Print($"[BetterRadio] Загружены токены для {_tokens.Count} сервисов.");
             }
             catch (Exception ex)
             {

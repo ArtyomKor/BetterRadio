@@ -37,9 +37,7 @@ namespace BetterRadio
         {
             try
             {
-                if (RustBridge.SkipCurrentTrack())
-                    ModConsole.Print("[BetterRadio] Пропуск трека...");
-                else
+                if (!RustBridge.SkipCurrentTrack())
                     ModConsole.Print("[BetterRadio] Сейчас ничего не играет.");
             }
             catch (System.Exception ex)
@@ -50,7 +48,6 @@ namespace BetterRadio
 
         void Start()
         {
-            ModConsole.Print("[BetterRadio] RadioController запущен.");
             _auth.LoadTokensFromDisk();
         }
 
@@ -139,10 +136,7 @@ namespace BetterRadio
                 if (tune < 0f) continue;
 
                 if (Mathf.Abs(tune - radio.LastTune) > 0.001f)
-                {
                     radio.LastTune = tune;
-                    ModConsole.Print($"[BetterRadio] {radio.Root.name} -> {RadioBands.TuneToFrequency(tune):F1} MHz");
-                }
 
                 float volume = radio.ReadVolume();
                 if (volume <= 0.01f) continue;
@@ -270,7 +264,6 @@ namespace BetterRadio
             _nextInfoPollTime = 0f;
             NowPlayingUi.SetLabel("Сейчас играет: загрузка...");
 
-            ModConsole.Print($"[BetterRadio] Играет {RadioBands.GetStationDisplayName(service)} — {radio.Root.name}");
             return true;
         }
 
@@ -327,7 +320,6 @@ namespace BetterRadio
                 {
                     if (state == "playing" && !string.IsNullOrEmpty(title))
                     {
-                        ModConsole.Print($"[BetterRadio] Сейчас играет: {artist} — {title}");
                         NowPlayingUi.SetLabel($"Сейчас играет: {artist} — {title}");
                     }
                     else if (state == "buffering")

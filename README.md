@@ -72,10 +72,22 @@ Useful MSBuild properties:
 - `GameManagedDir` — folder containing `UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll` (from `src\Directory.Build.props`, `MWC_MANAGED_DIR`, or CLI).
 - `MWCMODSFOLDER` — output Mods folder (from `src\Directory.Build.props`, `MWC_MODS_DIR`, or CLI; set to `NONE` to skip copying).
 
+### Docker build container
+
+`Dockerfile` defines a Linux cross-compilation image with Rust + `cargo-xwin` (MSVC target), .NET SDK MSBuild, PowerShell 7 and pre-warmed Cargo/NuGet caches. It produces the same Windows `BetterRadio.dll` without Visual Studio and is used by the `Build container image` workflow (published as `ghcr.io/<owner>/betterradio-build:latest`).
+
+```powershell
+# Put game references into ./game-refs (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll)
+docker\build.ps1 -Rebuild
+# Result: out\BetterRadio.dll
+```
+
+Inside CI the image is built and tested by `.github/workflows/docker.yml`; the local wrapper runs the same `/usr/local/bin/build-betterradio` entrypoint. Yandex credentials are taken from `native\.cargo\config.toml` (mounted with the repo) or `YANDEX_CLIENT_ID` / `YANDEX_CLIENT_SECRET` environment variables.
+
 ## Tests
 
 ```powershell
-# Rust: 21 tests (crossfade, ring buffer, Yandex XML/JSON, OAuth JSON, status, FFI, HTTP, IPC, capture)
+# Rust: 23 tests (crossfade, ring buffer, Yandex XML/JSON, OAuth JSON, status, FFI, HTTP, IPC, capture + volume guard)
 cargo test --manifest-path native/Cargo.toml --lib
 
 # C#: 25 tests (SimpleJson, RadioBands calibration/bands, LZ4 CorePacker)

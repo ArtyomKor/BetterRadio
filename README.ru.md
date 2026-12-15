@@ -72,10 +72,22 @@ msbuild src\BetterRadio.csproj /p:Configuration=Release
 - `GameManagedDir` — папка с `UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll` (из `src\Directory.Build.props`, `MWC_MANAGED_DIR` или CLI).
 - `MWCMODSFOLDER` — папка Mods для копирования (из `src\Directory.Build.props`, `MWC_MODS_DIR` или CLI; укажите `NONE`, чтобы не копировать).
 
+### Docker-контейнер для сборки
+
+`Dockerfile` описывает Linux-образ для кросс-компиляции: Rust + `cargo-xwin` (цель MSVC), .NET SDK MSBuild, PowerShell 7 и прогретые кэши Cargo/NuGet. Он собирает тот же Windows `BetterRadio.dll` без Visual Studio; workflow `Build container image` публикует образ как `ghcr.io/<owner>/betterradio-build:latest`.
+
+```powershell
+# Положите DLL игры в ./game-refs (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll)
+docker\build.ps1 -Rebuild
+# Результат: out\BetterRadio.dll
+```
+
+В CI образ собирается и проверяется workflow `.github/workflows/docker.yml`; локальная обёртка запускает тот же entrypoint `/usr/local/bin/build-betterradio`. Креды Яндекса берутся из `native\.cargo\config.toml` (монтируется вместе с репозиторием) или из переменных `YANDEX_CLIENT_ID` / `YANDEX_CLIENT_SECRET`.
+
 ## Тесты
 
 ```powershell
-# Rust: 21 тест (кроссфейд, кольцевой буфер, XML/JSON Яндекса, OAuth JSON, статус, FFI, HTTP, IPC, захват)
+# Rust: 23 теста (кроссфейд, кольцевой буфер, XML/JSON Яндекса, OAuth JSON, статус, FFI, HTTP, IPC, захват + контроль громкости)
 cargo test --manifest-path native/Cargo.toml --lib
 
 # C#: 25 тестов (SimpleJson, калибровка/диапазоны RadioBands, LZ4 CorePacker)

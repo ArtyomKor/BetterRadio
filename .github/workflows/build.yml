@@ -11,31 +11,44 @@ concurrency:
 
 permissions:
   contents: write
+  packages: read
 
 jobs:
   build:
-    name: Build mod and native core (Windows x64)
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
+    name: Build release mod (Docker container)
+    runs-on: ubuntu-latest
     env:
-      # Read-only token for the private repository that stores game-refs.zip
-      # (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll). GitHub secret size
-      # limit (48 KB) is too small for the assemblies themselves.
+      # Read-only token for the private repository with game-refs.zip
+      # (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll).
       GAME_REFS_TOKEN: ${{ secrets.GAME_REFS_TOKEN }}
-      # Optional: override "<owner>/BetterRadio-game-refs" with a repository variable.
       GAME_REFS_REPO: ${{ vars.GAME_REFS_REPO }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Compute image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build:latest" >> "$GITHUB_ENV"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull build image (or build it locally if missing)
+        run: |
+          if ! docker pull "$IMAGE"; then
+            echo "::warning::Build image not found in GHCR; building it locally."
+            docker build -t "$IMAGE" -f Dockerfile .
+          fi
+
       - name: Resolve game references repository
         if: env.GAME_REFS_TOKEN != ''
         run: |
-          $repo = if ($env:GAME_REFS_REPO) { $env:GAME_REFS_REPO } else { "${{ github.repository_owner }}/BetterRadio-game-refs" }
-          "GAME_REFS_REPO_RESOLVED=$repo" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          repo="${GAME_REFS_REPO:-${{ github.repository_owner }}/BetterRadio-game-refs}"
+          echo "GAME_REFS_REPO_RESOLVED=$repo" >> "$GITHUB_ENV"
 
-      - name: Checkout game references repository
+      - name: Checkout game references
         if: env.GAME_REFS_TOKEN != ''
         uses: actions/checkout@v4
         with:
@@ -44,78 +57,39 @@ jobs:
           path: game-refs-repo
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
+      - name: Prepare game references
+        run: |
+          if [ -z "$GAME_REFS_TOKEN" ]; then
+            echo "::error::GAME_REFS_TOKEN secret is required to build BetterRadio.dll against game assemblies."
+            exit 1
+          fi
+          mkdir -p game-refs
+          unzip -q -o game-refs-repo/game-refs.zip -d game-refs
+          for f in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
+            if [ ! -f "game-refs/$f" ]; then
+              found=$(find game-refs -name "$f" | head -n1)
+              [ -n "$found" ] && cp "$found" "game-refs/$f"
+            fi
+            test -f "game-refs/$f"
+          done
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "native -> target"
-          shared-key: "release-core"
-
-      - name: Build native core
+      - name: Build BetterRadio.dll inside container
         env:
           YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
           YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
         run: |
-          if (-not $env:YANDEX_CLIENT_ID -or -not $env:YANDEX_CLIENT_SECRET) {
-            if ($env:GITHUB_REF -like 'refs/tags/v*') {
-              throw "YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET secrets are required for release builds."
-            }
-            Write-Host "::warning::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET secrets are not set; Yandex Music login will be disabled in this build."
-          }
-          cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib --locked
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
-      - name: Restore .NET Framework 3.5 reference assemblies
-        run: dotnet build tests/ReferenceStubs/UnityEngine/UnityEngine.csproj -c Release --nologo
-
-      - name: Prepare game references
-        id: refs
-        run: |
-          $refsDir = "$env:GITHUB_WORKSPACE\game-refs"
-          New-Item -ItemType Directory -Force $refsDir | Out-Null
-          if ($env:GAME_REFS_TOKEN) {
-            $zip = "$env:GITHUB_WORKSPACE\game-refs-repo\game-refs.zip"
-            if (-not (Test-Path $zip)) {
-              throw "game-refs.zip not found in $env:GAME_REFS_REPO_RESOLVED (expected at repository root)."
-            }
-            Expand-Archive -Path $zip -DestinationPath $refsDir -Force
-            foreach ($name in @("UnityEngine.dll", "MSCLoader.dll", "PlayMaker.dll")) {
-              $target = Join-Path $refsDir $name
-              if (-not (Test-Path $target)) {
-                $found = Get-ChildItem $refsDir -Recurse -Filter $name | Select-Object -First 1
-                if ($found) { Copy-Item $found.FullName $target -Force }
-                else { throw "$name not found in game-refs.zip" }
-              }
-            }
-            "refs=real" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } else {
-            Write-Host "::warning::GAME_REFS_TOKEN is not set; building against API stubs (compile check only, not attached to releases)."
-            dotnet build tests/ReferenceStubs/PlayMaker/PlayMaker.csproj -c Release --nologo
-            dotnet build tests/ReferenceStubs/MSCLoader/MSCLoader.csproj -c Release --nologo
-            Copy-Item tests/ReferenceStubs/UnityEngine/bin/Release/net35/UnityEngine.dll $refsDir
-            Copy-Item tests/ReferenceStubs/PlayMaker/bin/Release/net35/PlayMaker.dll $refsDir
-            Copy-Item tests/ReferenceStubs/MSCLoader/bin/Release/net35/MSCLoader.dll $refsDir
-            "refs=stub" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          }
-
-      - name: Build BetterRadio.dll
-        run: >
-          msbuild src/BetterRadio.csproj /p:Configuration=Release
-          /p:GameManagedDir="$env:GITHUB_WORKSPACE/game-refs"
-          /p:RustCoreProjectDir="$env:GITHUB_WORKSPACE/native"
-          /p:MWCMODSFOLDER=NONE /p:OutDir="$env:GITHUB_WORKSPACE/out/"
-          /v:minimal
+          if [ -z "$YANDEX_CLIENT_ID" ] || [ -z "$YANDEX_CLIENT_SECRET" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET are required for release builds."
+              exit 1
+            fi
+            echo "::warning::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET are not set; Yandex Music login will be disabled."
+          fi
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
+            "$IMAGE"
+          test -f out/BetterRadio.dll
 
       - name: Upload mod artifact
         uses: actions/upload-artifact@v4
@@ -124,12 +98,8 @@ jobs:
           path: out/BetterRadio.dll
           if-no-files-found: error
 
-      - name: Require real game references for release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.refs.outputs.refs != 'real'
-        run: throw "A real BetterRadio.dll release requires GAME_REFS_TOKEN and game-refs.zip in the private game references repository."
-
       - name: Attach mod to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.refs.outputs.refs == 'real'
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: out/BetterRadio.dll

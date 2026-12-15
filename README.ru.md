@@ -100,7 +100,8 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
-- **build.yml** (windows-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): собирает native-ядро (Cargo-кэш общий с `tests.yml`), упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release. Если задан `GAME_REFS_TOKEN`, сборка использует реальные DLL игры из приватного репозитория (готовый для игры DLL); без него workflow компилирует против API-заглушек только для проверки компиляции и не публикует релиз.
+- **build.yml** (ubuntu-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): забирает готовый Docker-образ `ghcr.io/<owner>/betterradio-build:latest` (если образа нет — собирает его локально через `docker build`), выкачивает приватные DLL игры, запускает `/usr/local/bin/build-betterradio` внутри контейнера для сборки `radio_core.dll` и `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release. `GAME_REFS_TOKEN` обязателен; для сборки тега также нужны креды Яндекса.
+- **docker.yml** (ubuntu-latest): собирает и публикует Docker-образ сборки в GHCR и делает smoke-сборку мода внутри него.
 
 ### Автоматическая сборка релиза на GitHub
 
@@ -128,7 +129,7 @@ CI (`.github/workflows/`):
    git push origin v1.3.0
    ```
 
-   `build.yml` собирает `radio_core`, встраивает его в `BetterRadio.dll`, скомпилированный против реальных DLL игры, загружает artifact и прикрепляет `BetterRadio.dll` к GitHub Release этого тега. Сборка тега упадёт, если не заданы `GAME_REFS_TOKEN` или креды Яндекса.
+   `build.yml` запускает сборку внутри готового Docker-контейнера (pull из GHCR или локальный `docker build`, если образа нет): компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против реальных DLL игры, загружает artifact и прикрепляет `BetterRadio.dll` к GitHub Release этого тега. Сборка тега упадёт, если не заданы `GAME_REFS_TOKEN` или креды Яндекса.
 
 ## Использование
 

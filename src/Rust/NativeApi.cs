@@ -7,24 +7,10 @@ namespace BetterRadio
     /// Low-level bindings to the native <c>radio_core</c> library.
     /// All string arguments/returns are UTF-8 encoded and passed as raw pointers
     /// (Mono's default ANSI marshaling is not reliable for non-ASCII text).
+    /// Rust <c>bool</c> is 1 byte, so all boolean values are marshaled as I1.
     /// </summary>
     internal sealed class NativeApi
     {
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate IntPtr RefreshOAuthTokenFn(IntPtr provider, IntPtr refreshToken, IntPtr clientId);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate IntPtr RequestYandexDeviceCodeFn();
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate IntPtr PollYandexDeviceTokenFn(IntPtr deviceCode);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate bool StartYandexStationFn(IntPtr token);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate bool StartSpotifyStationFn(IntPtr unused);
-
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void StopPlaybackFn();
 
@@ -32,64 +18,166 @@ namespace BetterRadio
         internal delegate int ReadAudioBufferFn(IntPtr outData, int frames);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool SkipCurrentTrackFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate IntPtr GetPlaybackInfoFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool SpotifyWebToggleWindowFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool SpotifyWebLoggedInFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool SpotifyWebCheckDoneFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool SpotifyWebStartFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr SpotifySdkDeviceIdFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void FreeRustStringFn(IntPtr value);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool StationStartFn(IntPtr backend, IntPtr token);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void StationStopFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool StationSkipFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void StationSetPausedFn([MarshalAs(UnmanagedType.I1)] bool paused);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void StationSetGainFn(float gain);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool StationUrlEnqueueFn(IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool StationUrlEnqueueAtFn(IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist, long startMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int StationPcmWriteFn(IntPtr data, int samples);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void StationSetStatusFn(IntPtr state, IntPtr title, IntPtr artist, IntPtr error);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int StationUrlPendingFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr HttpRequestFn(
+            IntPtr method,
+            IntPtr url,
+            IntPtr headersJson,
+            IntPtr body,
+            IntPtr contentType,
+            int timeoutMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr HttpWaitCallbackFn(int port, int timeoutMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool PrefetchUrlFn(IntPtr url, int maxBytes);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int WsOpenFn(IntPtr url, IntPtr headersJson);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool WsSendFn(int handle, IntPtr text);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void WsCloseFn(int handle);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr WsPollFn(int handle, int timeoutMs);
+
         [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
 
-        internal readonly RefreshOAuthTokenFn RefreshOAuthToken;
-        internal readonly RequestYandexDeviceCodeFn RequestYandexDeviceCode;
-        internal readonly PollYandexDeviceTokenFn PollYandexDeviceToken;
-        internal readonly StartYandexStationFn StartYandexStation;
-        internal readonly StartSpotifyStationFn StartSpotifyStation;
         internal readonly StopPlaybackFn StopPlayback;
         internal readonly ReadAudioBufferFn ReadAudioBuffer;
         internal readonly SkipCurrentTrackFn SkipCurrentTrack;
         internal readonly GetPlaybackInfoFn GetPlaybackInfo;
         internal readonly SpotifyWebToggleWindowFn SpotifyWebToggleWindow;
         internal readonly SpotifyWebLoggedInFn SpotifyWebLoggedIn;
+        internal readonly SpotifyWebCheckDoneFn SpotifyWebCheckDone;
         internal readonly SpotifyWebStartFn SpotifyWebStart;
+        internal readonly SpotifySdkDeviceIdFn SpotifySdkDeviceId;
         internal readonly FreeRustStringFn FreeRustString;
+        internal readonly StationStartFn StationStart;
+        internal readonly StationStopFn StationStop;
+        internal readonly StationSkipFn StationSkip;
+        internal readonly StationSetPausedFn StationSetPaused;
+        internal readonly StationSetGainFn StationSetGain;
+        internal readonly StationUrlEnqueueFn StationUrlEnqueue;
+        internal readonly StationUrlEnqueueAtFn StationUrlEnqueueAt;
+        internal readonly StationPcmWriteFn StationPcmWrite;
+        internal readonly StationSetStatusFn StationSetStatus;
+        internal readonly StationUrlPendingFn StationUrlPending;
+        internal readonly HttpRequestFn HttpRequest;
+        internal readonly HttpWaitCallbackFn HttpWaitCallback;
+        internal readonly PrefetchUrlFn PrefetchUrl;
+        internal readonly WsOpenFn WsOpen;
+        internal readonly WsSendFn WsSend;
+        internal readonly WsCloseFn WsClose;
+        internal readonly WsPollFn WsPoll;
 
         internal NativeApi()
         {
             IntPtr module = NativeCoreLoader.LoadCore();
 
-            RefreshOAuthToken = Bind<RefreshOAuthTokenFn>(module, "refresh_oauth_token");
-            RequestYandexDeviceCode = Bind<RequestYandexDeviceCodeFn>(module, "request_yandex_device_code");
-            PollYandexDeviceToken = Bind<PollYandexDeviceTokenFn>(module, "poll_yandex_device_token");
-            StartYandexStation = Bind<StartYandexStationFn>(module, "start_yandex_station");
-            StartSpotifyStation = Bind<StartSpotifyStationFn>(module, "start_spotify_station");
             StopPlayback = Bind<StopPlaybackFn>(module, "stop_playback");
             ReadAudioBuffer = Bind<ReadAudioBufferFn>(module, "read_audio_buffer");
             SkipCurrentTrack = Bind<SkipCurrentTrackFn>(module, "skip_current_track");
             GetPlaybackInfo = Bind<GetPlaybackInfoFn>(module, "get_playback_info");
             SpotifyWebToggleWindow = Bind<SpotifyWebToggleWindowFn>(module, "spotify_web_toggle_window");
             SpotifyWebLoggedIn = Bind<SpotifyWebLoggedInFn>(module, "spotify_web_logged_in");
+            SpotifyWebCheckDone = Bind<SpotifyWebCheckDoneFn>(module, "spotify_web_check_done");
             SpotifyWebStart = Bind<SpotifyWebStartFn>(module, "spotify_web_start");
+            SpotifySdkDeviceId = Bind<SpotifySdkDeviceIdFn>(module, "spotify_web_sdk_device_id");
             FreeRustString = Bind<FreeRustStringFn>(module, "free_rust_string");
+            StationStart = Bind<StationStartFn>(module, "station_start");
+            StationStop = Bind<StationStopFn>(module, "station_stop");
+            StationSkip = Bind<StationSkipFn>(module, "station_skip");
+            StationSetPaused = Bind<StationSetPausedFn>(module, "station_set_paused");
+            StationSetGain = Bind<StationSetGainFn>(module, "station_set_gain");
+            StationUrlEnqueue = Bind<StationUrlEnqueueFn>(module, "station_url_enqueue");
+            StationUrlEnqueueAt = Bind<StationUrlEnqueueAtFn>(module, "station_url_enqueue_at");
+            StationPcmWrite = Bind<StationPcmWriteFn>(module, "station_pcm_write");
+            StationSetStatus = Bind<StationSetStatusFn>(module, "station_set_status");
+            StationUrlPending = Bind<StationUrlPendingFn>(module, "station_url_pending");
+            HttpRequest = Bind<HttpRequestFn>(module, "http_request");
+            HttpWaitCallback = Bind<HttpWaitCallbackFn>(module, "http_wait_callback");
+            PrefetchUrl = Bind<PrefetchUrlFn>(module, "prefetch_url");
+            WsOpen = Bind<WsOpenFn>(module, "ws_open");
+            WsSend = Bind<WsSendFn>(module, "ws_send");
+            WsClose = Bind<WsCloseFn>(module, "ws_close");
+            WsPoll = Bind<WsPollFn>(module, "ws_poll");
         }
 
         private static T Bind<T>(IntPtr module, string name) where T : class
         {
             IntPtr address = GetProcAddress(module, name);
             if (address == IntPtr.Zero)
-                throw new EntryPointNotFoundException("Native function not found: " + name);
+                throw new EntryPointNotFoundException(Localization.Format("native_function_missing", name));
             return (T)(object)Marshal.GetDelegateForFunctionPointer(address, typeof(T));
         }
     }

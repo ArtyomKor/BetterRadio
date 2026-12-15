@@ -3,31 +3,48 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using BetterRadio.Api;
 
 namespace BetterRadio
 {
     public partial class Authorization
     {
         /// <summary>
-        /// Starts Yandex OAuth Device Authorization Grant using the official
-        /// Android music client credentials implemented in the native core.
+        /// Starts Yandex OAuth Device Authorization Grant in C# through the
+        /// native HTTP API, using build-time Yandex Music credentials.
         /// </summary>
         public void StartDeviceAuthFlow(SettingsText statusText)
         {
-            string json = RustBridge.RequestYandexDeviceCode();
-            Dictionary<string, object> data = SimpleJson.ParseObject(json);
-
-            string deviceCode = SimpleJson.GetString(data, "device_code");
-            string userCode = SimpleJson.GetString(data, "user_code");
-            string verifyUrl = SimpleJson.GetString(data, "verification_url");
-
-            if (string.IsNullOrEmpty(deviceCode))
+            if (string.IsNullOrEmpty(BuildCredentials.YandexClientId) ||
+                string.IsNullOrEmpty(BuildCredentials.YandexClientSecret))
             {
-                ModConsole.Error($"[BetterRadio] Ошибка запроса кода: {json}");
+                string message = "Yandex OAuth credentials are not configured at build time";
+                ModConsole.Error("[BetterRadio] " + message);
+                statusText.SetValue(message);
                 return;
             }
 
-            statusText.SetValue($"Введите код {userCode} на {verifyUrl}");
+            var fields = new Dictionary<string, string>
+            {
+                { "client_id", BuildCredentials.YandexClientId },
+                { "device_id", "BetterRadio-" + Guid.NewGuid().ToString("N") },
+                { "device_name", "BetterRadio Mod" }
+            };
+            HttpResponse response = Http.PostForm("https://oauth.yandex.ru/device/code", fields, null, 15000);
+            string json = response.Ok ? response.Body : ("ERROR: " + response.Error);
+            Dictionary<string, object> data = Json.ParseObject(json);
+
+            string deviceCode = Json.GetString(data, "device_code");
+            string userCode = Json.GetString(data, "user_code");
+            string verifyUrl = Json.GetString(data, "verification_url");
+
+            if (string.IsNullOrEmpty(deviceCode))
+            {
+                ModConsole.Error("[BetterRadio] " + Localization.Format("yandex_code_error", json));
+                return;
+            }
+
+            statusText.SetValue(Localization.Format("yandex_code_prompt", userCode, verifyUrl));
             Application.OpenURL(verifyUrl);
 
             var pollThread = new Thread(() => PollForToken(deviceCode, statusText));
@@ -39,30 +56,33 @@ namespace BetterRadio
         {
             while (true)
             {
-                string json = RustBridge.PollYandexDeviceToken(deviceCode);
-                Dictionary<string, object> data = SimpleJson.ParseObject(json);
-
-                string access = SimpleJson.GetString(data, "access_token");
-                if (SimpleJson.GetBool(data, "ok") || !string.IsNullOrEmpty(access))
+                var fields = new Dictionary<string, string>
                 {
-                    long expiresIn = SimpleJson.GetLong(data, "expires_in");
-                    _tokens["yandex"] = new TokenData
-                    {
-                        Provider = "yandex",
-                        AccessToken = access,
-                        RefreshToken = SimpleJson.GetString(data, "refresh_token"),
-                        ExpiresAt = NowSeconds() + expiresIn
-                    };
-                    SaveTokensToDisk();
-                    statusText.SetValue("Статус: Авторизован (Яндекс)");
+                    { "grant_type", "device_code" },
+                    { "code", deviceCode },
+                    { "client_id", BuildCredentials.YandexClientId },
+                    { "client_secret", BuildCredentials.YandexClientSecret }
+                };
+                HttpResponse response = Http.PostForm("https://oauth.yandex.ru/token", fields, null, 15000);
+                string json = response.Ok ? response.Body : "";
+                Dictionary<string, object> data = Json.ParseObject(json);
+
+                string access = Json.GetString(data, "access_token");
+                if (!string.IsNullOrEmpty(access))
+                {
+                    long expiresIn = Json.GetLong(data, "expires_in");
+                    long expiresAt = NowSeconds() + Math.Max(3600, expiresIn);
+                    StoreToken("yandex", access, Json.GetString(data, "refresh_token"), expiresAt);
+                    statusText.SetValue(Localization.Get("yandex_auth_done"));
                     break;
                 }
 
-                string error = SimpleJson.GetString(data, "error");
+                string error = Json.GetString(data, "error");
+                if (!response.Ok && string.IsNullOrEmpty(error)) error = response.Error;
                 if (error != "authorization_pending")
                 {
-                    ModConsole.Error($"[BetterRadio] Ошибка авторизации: {error}");
-                    statusText.SetValue("Статус: Ошибка входа");
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("yandex_auth_error", error ?? "unknown"));
+                    statusText.SetValue(Localization.Get("yandex_auth_failed"));
                     break;
                 }
 

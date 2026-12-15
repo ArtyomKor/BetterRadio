@@ -90,10 +90,32 @@
   <ItemGroup>
     <Compile Include="BetterRadio.cs" />
     <Compile Include="ModSettingsUi.cs" />
+    <Compile Include="Localization.cs" />
     <Compile Include="Authorization.cs" />
     <Compile Include="YandexDeviceAuth.cs" />
     <Compile Include="SimpleJson.cs" />
+    <Compile Include="Generated\BuildCredentials.g.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Api\BetterRadioApi.cs" />
+    <Compile Include="Api\IRadioStationModule.cs" />
+    <Compile Include="Api\Json.cs" />
+    <Compile Include="Api\CookieJar.cs" />
+    <Compile Include="Api\Http.cs" />
+    <Compile Include="Api\WebSocket.cs" />
+    <Compile Include="Api\RadioStation.cs" />
+    <Compile Include="Api\StationAudio.cs" />
+    <Compile Include="Api\StationAvailability.cs" />
+    <Compile Include="Api\StationContext.cs" />
+    <Compile Include="Api\StationDescriptor.cs" />
+    <Compile Include="Api\StationSettings.cs" />
+    <Compile Include="Api\StationTrack.cs" />
+    <Compile Include="Stations\BuiltInStations.cs" />
+    <Compile Include="Stations\SpotifyStation.cs" />
+    <Compile Include="Stations\YandexStation.cs" />
+    <Compile Include="Stations\SpotifyPremiumAuth.cs" />
+    <Compile Include="Stations\YandexMusicApi.cs" />
+    <Compile Include="Stations\YandexYnison.cs" />
+    <Compile Include="Radio\IChannelCycleRadio.cs" />
     <Compile Include="Radio\BoomboxRadio.cs" />
     <Compile Include="Radio\PortableRadio.cs" />
     <Compile Include="Radio\RadioBands.cs" />
@@ -103,6 +125,7 @@
     <Compile Include="Radio\NowPlayingUi.cs" />
     <Compile Include="Radio\RadioStream.cs" />
     <Compile Include="Radio\RadioController.cs" />
+    <Compile Include="Radio\StationRegistry.cs" />
     <Compile Include="Rust\CorePacker.cs" />
     <Compile Include="Rust\NativeApi.cs" />
     <Compile Include="Rust\NativeCoreLoader.cs" />
@@ -113,6 +136,12 @@
   </ItemGroup>
 
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
+  <!-- Generate build-time credentials (Yandex device flow / optional Spotify app id). -->
+  <Target Name="GenerateBuildCredentials" BeforeTargets="BeforeBuild;CoreCompile">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/Generated" />
+    <Exec Command="&quot;$(PowerShellExe)&quot; $(PowerShellFlags) -File &quot;$(MSBuildProjectDirectory)/Tools/generate_credentials.ps1&quot; -OutputFile &quot;$(MSBuildProjectDirectory)/Generated/BuildCredentials.g.cs&quot; -ConfigFile &quot;$(MSBuildProjectDirectory)/../native/.cargo/config.toml&quot;" />
+  </Target>
 
   <!-- Validate the native core exists before packing it. -->
   <Target Name="EnsureRustCore" BeforeTargets="PackRustCore">

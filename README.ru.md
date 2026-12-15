@@ -7,19 +7,19 @@
 | Диапазон | Станция | Реализация |
 |----------|---------|------------|
 | **76.0–78.0 МГц** | Яндекс Музыка — «Моя волна» | Android API Яндекс Музыки (OAuth Device Flow), MP3 скачивается и декодируется в Rust через Symphonia |
-| **86.0–88.0 МГц** | Spotify | Официальный веб-плеер Spotify в скрытом окне WebView2; звук захватывается через WASAPI Process Loopback |
+| **86.0–88.0 МГц** | Spotify | Официальный веб-плеер Spotify или Spotify Premium через OAuth + Web API/Web Playback SDK в скрытом окне WebView2; звук захватывается через WASAPI Process Loopback |
 
 Вне этих диапазонов штатное радио (включая атмосферные помехи) работает как в оригинале. На наших частотах PCM подаётся через **штатный радиотракт игры**: поток назначается AudioSource `RADIO/RadioChannels/Static`, поэтому 3D-позиция (`SoundSpeaker`), ручка громкости, фильтры радио и затухание по расстоянию остаются родными. Помехи глушатся только пока станция реально активна; без токена Яндекса или входа в веб-плеер Spotify помехи остаются.
 
 ## Возможности
 
 - **Яндекс Музыка** без ограничений Плюса: вход через Device Flow, непрерывные пачки «Моей волны» (все ~5 треков из каждого ответа rotor), защита от повторов по истории из 100 треков, кроссфейд 2 секунды.
-- **Spotify (Plan Z)** через официальный веб-плеер: аккаунт, рекомендации, реклама и Widevine DRM остаются внутри WebView2. Мод внедряет небольшой JS-контроллер (play/pause/next, метаданные) и захватывает только звук дерева процессов WebView2 через Windows WASAPI Process Loopback. На время воспроизведения громкость микшера WebView2 временно опускается до -80 дБ (float-поток при этом продолжает захватываться и усиливается обратно в Rust) и восстанавливается при остановке, поэтому музыка слышна только через автомобильное радио.
+- **Spotify (два режима)**: старый режим использует официальный веб-плеер в WebView2 (вход через cookies); режим Premium выполняет OAuth PKCE в браузере, проверяет подписку Premium и доступность API в регионе через Spotify Web API и управляет воспроизведением через официальный Web Playback SDK. Оба режима оставляют аккаунт, рекомендации/рекламу и Widevine DRM внутри WebView2 и захватывают только звук дерева процессов WebView2 через Windows WASAPI Process Loopback. На время воспроизведения громкость микшера WebView2 временно опускается до -80 дБ (float-поток при этом продолжает захватываться и усиливается обратно в Rust) и восстанавливается при остановке, поэтому музыка слышна только через автомобильное радио.
 - **Интеграция со штатным радио**: общий кольцевой буфер на 10 секунд стерео f32; потоковый `AudioClip` (`stream = true`, буфер 4096 фреймов); вывод через штатный `Static` AudioSource и его фильтры.
 - **Домашний стерео/бумбокс и портативное радио**: отдельные станции `YANDEX` и `SPOTIFY` в цикле каналов (бумбокс показывает их на LCD; портативное радио сохраняет две штатные станции и вставляет `YANDEX`/`SPOTIFY` между ними), все штатные каналы и ручки громкости продолжают работать.
 - **Установка одним файлом**: `radio_core.dll` сжимается LZ4, обфусцируется XOR и встраивается в `BetterRadio.dll`, при запуске распаковывается в `%TEMP%\BetterRadio\radio_core_<hash>.extra` и загружается через `LoadLibraryW`. В `Mods` нужно копировать только `BetterRadio.dll`.
 - **Экономное использование WebView2**: запускается лениво только для Spotify/входа; на паузе переводится в `MemoryUsageLevel::Low`.
-- **Настройки**: вход в Яндекс, кнопка окна входа Spotify (скрыто по умолчанию, автоматически скрывается после входа), строка «Сейчас играет», одна кнопка **«Пропустить трек»** и переназначаемая клавиша **F6**.
+- **Настройки**: вход в Яндекс, кнопка окна входа Spotify и вход в Spotify Premium через браузер, строка «Сейчас играет», одна кнопка **«Пропустить трек»** и переназначаемая клавиша **F6**.
 
 ## Требования
 
@@ -43,9 +43,9 @@ Copy-Item native\.cargo\config.toml.example native\.cargo\config.toml
 ```
 
 - `src\Directory.Build.props` — укажите `GameManagedDir` (папка с `UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll`) и `MWCMODSFOLDER` (папка `Mods` игры или `NONE`).
-- `native\.cargo\config.toml` — укажите `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` (креды Android-клиента Яндекс Музыки для Device Flow входа и обновления токена). Они встраиваются в `radio_core.dll` на этапе компиляции скриптом `native/build.rs`.
+- `native\.cargo\config.toml` — укажите `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` (креды Android-клиента Яндекс Музыки для Device Flow входа и обновления токена) и при желании `SPOTIFY_CLIENT_ID` (client id приложения Spotify для режима Premium через браузер). Они встраиваются в `BetterRadio.dll` на этапе сборки C# скриптом `src\Tools\generate_credentials.ps1` в игнорируемый git файл `src\Generated\BuildCredentials.g.cs`.
 
-То же можно задать переменными окружения (`MWC_MANAGED_DIR`, `MWC_MODS_DIR`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET`) или свойствами MSBuild (`/p:GameManagedDir=...`, `/p:MWCMODSFOLDER=...`). Без кредов Яндекса проект всё равно собирается и Spotify работает, но вход/обновление токена Яндекса вернёт ошибку `not configured`.
+То же можно задать переменными окружения (`MWC_MANAGED_DIR`, `MWC_MODS_DIR`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET`, `SPOTIFY_CLIENT_ID`) или свойствами MSBuild (`/p:GameManagedDir=...`, `/p:MWCMODSFOLDER=...`). Без кредов Яндекса проект всё равно собирается и Spotify работает, но вход/обновление токена Яндекса вернёт ошибку `not configured`; без `SPOTIFY_CLIENT_ID` режим Premium через браузер недоступен, и Spotify использует веб-плеер.
 
 ### 2. Сборка native-ядра
 
@@ -88,10 +88,10 @@ docker\build.ps1 -Rebuild
 ## Тесты
 
 ```powershell
-# Rust: 23 теста (кроссфейд, кольцевой буфер, XML/JSON Яндекса, OAuth JSON, статус, FFI, HTTP, IPC, захват + контроль громкости)
+# Rust: 34 теста (буфер/кроссфейд, статус, FFI станций, native HTTP + callback, кэш прогрева URL, WebSocket FFI, Spotify SDK IPC/папка данных, захват + контроль громкости)
 cargo test --manifest-path native/Cargo.toml --lib
 
-# C#: 25 тестов (SimpleJson, калибровка/диапазоны RadioBands, LZ4 CorePacker)
+# C#: 42 теста (Json/SimpleJson, CookieJar, таблицы локализации, калибровка/диапазоны RadioBands, StationDescriptor, LZ4 CorePacker)
 dotnet test tests\BetterRadio.Tests\BetterRadio.Tests.csproj -c Release
 ```
 
@@ -121,13 +121,14 @@ CI (`.github/workflows/`):
 2. Создайте **fine-grained personal access token** с доступом только к `BetterRadio-game-refs` и правом **Contents: Read-only**.
 3. В основном репозитории откройте **Settings → Secrets and variables → Actions** и добавьте:
    - секрет **`GAME_REFS_TOKEN`** — fine-grained токен из шага 2;
-   - секреты **`YANDEX_CLIENT_ID`** и **`YANDEX_CLIENT_SECRET`** — креды Android-клиента Яндекс Музыки (встраиваются в native-ядро при сборке).
+   - секреты **`YANDEX_CLIENT_ID`** и **`YANDEX_CLIENT_SECRET`** — креды Android-клиента Яндекс Музыки (встраиваются при сборке);
+   - секрет **`SPOTIFY_CLIENT_ID`** — опциональный client id приложения Spotify для режима Premium через браузер.
 4. Откройте **Settings → Actions → General → Workflow permissions** и разрешите **Read and write permissions** (нужно для создания GitHub Release).
 5. Отправьте тег версии:
 
    ```powershell
-   git tag v1.3.0
-   git push origin v1.3.0
+   git tag v2.0.0
+   git push origin v2.0.0
    ```
 
    Перед первым релизом (или после изменения `Dockerfile`/`docker/**`/`native/Cargo.*`) запустите/проверьте workflow **Build container image**: он вшивает DLL игры в образ в GHCR с тегом по хешу содержимого. Затем `build.yml` забирает этот образ, создаёт контейнер, копирует в `/work` исходники репозитория, компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против вшитых DLL игры, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release этого тега. Сборка тега упадёт, если нужного образа или кредов Яндекса нет.
@@ -136,13 +137,13 @@ CI (`.github/workflows/`):
 
 1. Скопируйте `BetterRadio.dll` в `My Winter Car\Mods` (отдельный `radio_core.extra` больше не нужен).
 2. Откройте настройки мода → **«Войти в Яндекс Музыку»**, подтвердите код устройства в браузере.
-3. Для Spotify нажмите **«Окно входа Spotify (показать/скрыть)»**, один раз войдите в официальном веб-плеере; окно автоматически скроется, cookies сохранятся в `%TEMP%\BetterRadio\SpotifyWebView2`.
+3. Для Spotify нажмите **«Окно входа Spotify (показать/скрыть)»** и один раз войдите в официальном веб-плеере (cookies сохранятся в `<папка игры>\BetterRadio\SpotifyWebView2`, при первом запуске данные автоматически переносятся из старой папки в `%TEMP%`), либо используйте **«Spotify Premium: войти через браузер»** с Premium-аккаунтом, если `SPOTIFY_CLIENT_ID` был задан при сборке.
 4. Настройте радио машины на **76–78 МГц** (Яндекс) или **86–88 МГц** (Spotify). На домашнем стерео/бумбоксе и портативном радио переключайте каналы кнопкой/ручкой до `YANDEX` и `SPOTIFY`.
 5. Пропуск трека — кнопкой в настройках или клавишей **F6** (переназначается в кейбиндах MSCLoader).
 
 ## Автообновление (встроенный механизм MSCLoader)
 
-BetterRadio использует встроенный механизм самообновления MSCLoader (MSCLoader 1.3+); свой апдейтер внутри мода не нужен. `Mod.Version` в `src/BetterRadio.cs` и `AssemblyVersion`/`AssemblyFileVersion` в `src/Properties/AssemblyInfo.cs` должны быть корректными версиями через точку и совпадать с тегом релиза (сейчас `1.3.0`); `build.yml` проверяет это для тегов `v*`.
+BetterRadio использует встроенный механизм самообновления MSCLoader (MSCLoader 1.3+); свой апдейтер внутри мода не нужен. `Mod.Version` в `src/BetterRadio.cs` и `AssemblyVersion`/`AssemblyFileVersion` в `src/Properties/AssemblyInfo.cs` должны быть корректными версиями через точку и совпадать с тегом релиза (сейчас `2.0.0`); `build.yml` проверяет это для тегов `v*`.
 
 Разовая настройка (для автора мода, нужен Steam):
 1. Войдите через Steam на <http://my-summer-car.ovh/manage/> и вставьте команду авторизации с сайта в консоль MSCLoader (`~` в главном меню).
@@ -167,6 +168,49 @@ Spotify: WebView2 (официальный веб-плеер) → звук дер
 - Декодер Яндекса рассчитан на стерео PCM 44.1 кГц (стандарт для MP3-потоков Яндекса).
 - Доступность Spotify зависит от региона/аккаунта Spotify; мод не встраивает и не обходит Widevine DRM.
 - WebView2 — самый лёгкий практичный движок, поддерживающий Spotify с DRM; более лёгкие движки (WebKit/Ultralight/Servo) не поддерживают Widevine.
+
+## Станции-модули (API для других модов)
+
+Станции подключаются как модули: сторонний мод может добавить свою станцию, ссылаясь на `BetterRadio.dll`:
+
+- `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` регистрирует станцию во время работы игры (например, в `Mod_OnLoad` другого мода MSCLoader).
+- `RadioStation` описывает станцию (`StationDescriptor`: id, название, короткая надпись на LCD, диапазон автомобильного радио, флаги домашней стереосистемы / портативного радио, порядок в цикле каналов), сообщает `GetAvailability()` и реализует `Start(StationContext)`, `Stop()`, `Skip()` и необязательный `Tick()` (вызывается в главном потоке каждый кадр для всех зарегистрированных станций, даже неактивных — удобно для обновления UI настроек).
+- `StationContext.Audio` даёт два аудиобэкенда:
+  - **очередь URL** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` воспроизводит HTTP(S)-треки (MP3/AAC/OGG/FLAC);
+  - **PCM-приёмник** — `StartPcmSink()` + `WritePcm(float[])` принимает чередующиеся стерео-сэмплы 44.1 кГц, которые ваш C#-код генерирует сам.
+- `StationContext.SetNowPlaying` / `SetStatus` / `ReportError` обновляют строку «Сейчас играет» и консоль; `IBetterRadioHost.AddSettingsSection` добавляет настройки модуля в панель мода.
+- `BetterRadio.Api.Json` — встроенный JSON-парсер/сериализатор для .NET 3.5 (объекты, массивы, unicode-escape, типизированные геттеры, `Serialize`), чтобы аддонам не нужно было тащить свой JSON.
+- `BetterRadio.Api.Http` - HTTP-клиент для аддонов: `Http.Get/Post/PostForm/Request` возвращают `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`), `Http.WaitCallback(port, timeoutMs)` даёт одноразовый loopback-listener для OAuth-callback, а `Http.Prefetch(url[, maxBytes])` заранее скачивает начало следующего трека в фоне, чтобы переключение в URL-очереди было мгновенным. Cookie из `Set-Cookie` сохраняются в `Http.Cookies` (`CookieJar`, с сохранением через `Save`/`Load`) и отправляются автоматически; `Http.Request(..., CookieJar)` позволяет использовать отдельный jar. `RadioStation.WarmUp()` вызывается один раз после загрузки мира; `StationAudio.PrefetchTrack(track)` — удобная обёртка для двух следующих песен.
+- `BetterRadio.Api.WebSocketConnection` - WebSocket-клиент (`Connect`, `Send`, `Poll`, `Close`) для real-time API и удалённого управления; подставляет сохранённые cookie в handshake и сохраняет `Set-Cookie` из handshake.
+
+Минимальный пример:
+
+```csharp
+using BetterRadio.Api;
+
+public sealed class ExampleStation : RadioStation
+{
+    private readonly StationDescriptor _d = new StationDescriptor("example", "Example FM", "EXAMPLE")
+    {
+        MinFrequencyMHz = 90.0f, MaxFrequencyMHz = 92.0f, ChannelOrder = 50
+    };
+    public override StationDescriptor Descriptor { get { return _d; } }
+
+    public override bool Start(StationContext context)
+    {
+        if (!context.Audio.StartUrlQueue()) return false;
+        context.Audio.EnqueueTrack(new StationTrack("1", "https://example.com/stream.mp3", "mp3", "Track", "Artist", 0));
+        return true;
+    }
+
+    public override void Stop() { if (Context != null) Context.Audio.Stop(); }
+}
+
+// В настройках вашего мода:
+BetterRadioApi.RegisterStation(new ExampleStation());
+```
+
+Встроенные строки интерфейса и консоли по умолчанию английские, а для русскоязычных пользователей — русские. Сторонние модули могут задавать локализованные строки сами.
 
 ## Лицензия
 

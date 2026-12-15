@@ -10,6 +10,9 @@ out/
 *.pdb
 *.mdb
 *.zip
+*.log
+Thumbs.db
+.DS_Store
 
 # Rust build cache
 native/target/
@@ -25,3 +28,8 @@ native/.cargo/config.toml
 game-refs/
 mod-build/
 stub_build/
+
+# VSIX build output
+dist/
+
+src/Generated/

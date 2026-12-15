@@ -1,11 +1,13 @@
 namespace BetterRadio
 {
     /// <summary>
-    /// Диапазоны нашего радио и пересчёт положения ручки Tune в МГц.
+    /// Tuning calibration and legacy built-in band helpers. Runtime station
+    /// lookup is performed through <see cref="StationRegistry"/> so third-party
+    /// modules can occupy any frequency band.
     /// </summary>
     public static class RadioBands
     {
-        // currentFreq = 55.882 + tune * 352.941 (проверено по игре)
+        // currentFreq = 55.882 + tune * 352.941 (verified against the game)
         public const float BaseFrequency = 55.882f;
         public const float FrequencySpan = 352.941f;
 
@@ -23,6 +25,7 @@ namespace BetterRadio
             return BaseFrequency + tune * FrequencySpan;
         }
 
+        /// <summary>Legacy built-in band lookup; runtime uses StationRegistry.FindCarStation.</summary>
         public static string GetServiceForFrequency(float freq)
         {
             if (freq >= YandexBandMin - BandEdgeTolerance && freq <= YandexBandMax + BandEdgeTolerance)
@@ -34,8 +37,8 @@ namespace BetterRadio
 
         public static string GetStationDisplayName(string service)
         {
-            if (service == ServiceYandex) return "Яндекс Музыка (76.0–78.0 MHz)";
-            if (service == ServiceSpotify) return "Spotify (86.0–88.0 MHz)";
+            if (service == ServiceYandex) return Localization.Get("yandex_name");
+            if (service == ServiceSpotify) return Localization.Get("spotify_name");
             return "—";
         }
     }

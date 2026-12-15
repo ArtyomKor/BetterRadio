@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using BetterRadio.Api;
 
 namespace BetterRadio
 {
@@ -17,19 +18,22 @@ namespace BetterRadio
     }
 
     /// <summary>
-    /// Stores provider tokens on disk and refreshes Yandex access tokens.
-    /// Yandex Device Flow login lives in <see cref="YandexDeviceAuth"/>.
+    /// Stores provider tokens on disk and refreshes Yandex/Spotify access tokens
+    /// through the native HTTP API (all logic lives in C#).
     /// </summary>
     public partial class Authorization
     {
         private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
+        private readonly object _sync = new object();
         private readonly Dictionary<string, TokenData> _tokens = new Dictionary<string, TokenData>();
 
         public TokenData GetToken(string provider)
         {
-            TokenData data;
-            return _tokens.TryGetValue(provider, out data) ? data : null;
+            lock (_sync)
+            {
+                TokenData data;
+                return _tokens.TryGetValue(provider, out data) ? data : null;
+            }
         }
 
         public bool HasValidToken(string provider)
@@ -45,7 +49,28 @@ namespace BetterRadio
             return token != null ? token.AccessToken : null;
         }
 
-        private static long NowSeconds()
+        public void StoreToken(string provider, string accessToken, string refreshToken, long expiresAt)
+        {
+            lock (_sync)
+            {
+                _tokens[provider] = new TokenData
+                {
+                    Provider = provider,
+                    AccessToken = accessToken ?? "",
+                    RefreshToken = refreshToken ?? "",
+                    ExpiresAt = expiresAt
+                };
+            }
+            SaveTokensToDisk();
+        }
+
+        public void RemoveToken(string provider)
+        {
+            lock (_sync) { _tokens.Remove(provider); }
+            SaveTokensToDisk();
+        }
+
+        internal static long NowSeconds()
         {
             return (long)(DateTime.UtcNow - UnixEpoch).TotalSeconds;
         }
@@ -61,66 +86,58 @@ namespace BetterRadio
         {
             try
             {
-                string path = GetTokensFilePath();
-                var sb = new StringBuilder();
-                sb.Append("{\n");
-                bool first = true;
-                foreach (var pair in _tokens)
+                var data = new Dictionary<string, object>();
+                lock (_sync)
                 {
-                    if (!first) sb.Append(",\n");
-                    first = false;
-                    string provider = pair.Key;
-                    TokenData token = pair.Value;
-                    sb.Append("  \"").Append(provider).Append("_access_token\": \"").Append(EscapeJson(token.AccessToken)).Append("\",\n");
-                    sb.Append("  \"").Append(provider).Append("_refresh_token\": \"").Append(EscapeJson(token.RefreshToken)).Append("\",\n");
-                    sb.Append("  \"").Append(provider).Append("_expires_at\": ").Append(token.ExpiresAt);
+                    foreach (var pair in _tokens)
+                    {
+                        TokenData token = pair.Value;
+                        string provider = pair.Key;
+                        data[provider + "_access_token"] = token.AccessToken ?? "";
+                        data[provider + "_refresh_token"] = token.RefreshToken ?? "";
+                        data[provider + "_expires_at"] = token.ExpiresAt;
+                    }
                 }
-                sb.Append("\n}");
-                File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+                File.WriteAllText(GetTokensFilePath(), Json.Serialize(data), Encoding.UTF8);
             }
             catch (Exception ex)
             {
-                ModConsole.Error("[BetterRadio] Ошибка сохранения токенов: " + ex.Message);
+                ModConsole.Error("[BetterRadio] " + Localization.Format("tokens_save_error", ex.Message));
             }
         }
 
         public void LoadTokensFromDisk()
         {
-            _tokens.Clear();
+            lock (_sync) { _tokens.Clear(); }
             try
             {
                 string path = GetTokensFilePath();
                 if (!File.Exists(path)) return;
-
                 string json = File.ReadAllText(path, Encoding.UTF8);
-                Dictionary<string, object> data = SimpleJson.ParseObject(json);
+                Dictionary<string, object> data = Json.ParseObject(json);
                 LoadProviderTokens("yandex", data);
                 LoadProviderTokens("spotify", data);
             }
             catch (Exception ex)
             {
-                ModConsole.Error("[BetterRadio] Ошибка чтения токенов: " + ex.Message);
+                ModConsole.Error("[BetterRadio] " + Localization.Format("tokens_load_error", ex.Message));
             }
         }
 
         private void LoadProviderTokens(string provider, Dictionary<string, object> data)
         {
-            string access = SimpleJson.GetString(data, provider + "_access_token");
+            string access = Json.GetString(data, provider + "_access_token");
             if (string.IsNullOrEmpty(access)) return;
-
-            _tokens[provider] = new TokenData
+            lock (_sync)
             {
-                Provider = provider,
-                AccessToken = access,
-                RefreshToken = SimpleJson.GetString(data, provider + "_refresh_token"),
-                ExpiresAt = SimpleJson.GetLong(data, provider + "_expires_at")
-            };
-        }
-
-        private static string EscapeJson(string value)
-        {
-            if (string.IsNullOrEmpty(value)) return "";
-            return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                _tokens[provider] = new TokenData
+                {
+                    Provider = provider,
+                    AccessToken = access,
+                    RefreshToken = Json.GetString(data, provider + "_refresh_token"),
+                    ExpiresAt = Json.GetLong(data, provider + "_expires_at")
+                };
+            }
         }
 
         /// <summary>Refreshes the provider access token when it expires within 5 minutes.</summary>
@@ -130,46 +147,70 @@ namespace BetterRadio
             TokenData token = GetToken(provider);
             if (token == null || string.IsNullOrEmpty(token.RefreshToken))
             {
-                error = "Нет refresh токена для обновления";
+                error = Localization.Get("no_refresh_token");
                 return false;
             }
 
             long now = NowSeconds();
-            if (now < token.ExpiresAt - 300) return true;
+            if (token.ExpiresAt > 0 && now < token.ExpiresAt - 300) return true;
 
-            // Yandex refresh credentials are compiled into the native core from CI secrets.
-            string json = RustBridge.RefreshToken(provider, token.RefreshToken, string.Empty);
-            if (string.IsNullOrEmpty(json))
+            var fields = new Dictionary<string, string>
             {
-                error = "Пустой ответ от ядра";
-                return false;
-            }
-
-            Dictionary<string, object> data = SimpleJson.ParseObject(json);
-            if (!SimpleJson.GetBool(data, "ok"))
-            {
-                error = SimpleJson.GetString(data, "error");
-                if (error == "invalid_grant")
-                {
-                    _tokens.Remove(provider);
-                    SaveTokensToDisk();
-                }
-                return false;
-            }
-
-            string newAccess = SimpleJson.GetString(data, "access_token");
-            string newRefresh = SimpleJson.GetString(data, "refresh_token");
-            long expiresIn = SimpleJson.GetLong(data, "expires_in");
-            if (string.IsNullOrEmpty(newRefresh)) newRefresh = token.RefreshToken;
-
-            _tokens[provider] = new TokenData
-            {
-                Provider = provider,
-                AccessToken = newAccess,
-                RefreshToken = newRefresh,
-                ExpiresAt = now + expiresIn
+                { "grant_type", "refresh_token" },
+                { "refresh_token", token.RefreshToken }
             };
-            SaveTokensToDisk();
+            string tokenUrl;
+            if (provider == "yandex")
+            {
+                if (string.IsNullOrEmpty(BuildCredentials.YandexClientId) ||
+                    string.IsNullOrEmpty(BuildCredentials.YandexClientSecret))
+                {
+                    error = "Yandex OAuth credentials are not configured at build time";
+                    return false;
+                }
+                fields["client_id"] = BuildCredentials.YandexClientId;
+                fields["client_secret"] = BuildCredentials.YandexClientSecret;
+                tokenUrl = "https://oauth.yandex.ru/token";
+            }
+            else if (provider == "spotify")
+            {
+                string clientId = SpotifyPremiumAuth.ClientId;
+                if (string.IsNullOrEmpty(clientId) || clientId.StartsWith("YOUR_"))
+                {
+                    error = "Spotify Client ID is not configured";
+                    return false;
+                }
+                fields["client_id"] = clientId;
+                tokenUrl = "https://accounts.spotify.com/api/token";
+            }
+            else
+            {
+                error = Localization.Get("empty_core_response");
+                return false;
+            }
+
+            HttpResponse response = Http.PostForm(tokenUrl, fields, null, 15000);
+            if (!response.Ok)
+            {
+                error = response.Error;
+                return false;
+            }
+            Dictionary<string, object> data = Json.ParseObject(response.Body);
+            string newAccess = Json.GetString(data, "access_token");
+            if (string.IsNullOrEmpty(newAccess))
+            {
+                error = Json.GetString(data, "error_description")
+                    ?? Json.GetString(data, "error")
+                    ?? ("HTTP " + response.StatusCode);
+                if (error == "invalid_grant")
+                    RemoveToken(provider);
+                return false;
+            }
+
+            string newRefresh = Json.GetString(data, "refresh_token");
+            long expiresIn = Json.GetLong(data, "expires_in");
+            if (string.IsNullOrEmpty(newRefresh)) newRefresh = token.RefreshToken;
+            StoreToken(provider, newAccess, newRefresh, now + Math.Max(1, expiresIn));
             return true;
         }
     }

@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="src/BetterRadio.csproj" />
+  <Project Path="Template/BetterRadioAddonVsix.csproj" />
+  <Project Path="tests/BetterRadio.Tests/BetterRadio.Tests.csproj" />
 </Solution>

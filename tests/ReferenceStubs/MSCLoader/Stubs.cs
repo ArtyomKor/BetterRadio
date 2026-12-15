@@ -41,7 +41,10 @@ namespace MSCLoader
     }
 
     public class SettingsHeader { }
-    public class SettingsButton { }
+    public class SettingsButton
+    {
+        public void SetVisibility(bool visible) { }
+    }
 
     public static class Settings
     {

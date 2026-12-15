@@ -20,7 +20,7 @@ namespace BetterRadio
             }
             catch
             {
-                // Настройки могли быть закрыты/пересозданы
+                // Settings panel may be closed/recreated.
             }
         }
 
@@ -29,7 +29,7 @@ namespace BetterRadio
             CurrentTitle = "";
             CurrentArtist = "";
             CurrentStatus = "idle";
-            SetLabel("Сейчас играет: —");
+            SetLabel(Localization.Get("now_playing_empty"));
         }
     }
 }

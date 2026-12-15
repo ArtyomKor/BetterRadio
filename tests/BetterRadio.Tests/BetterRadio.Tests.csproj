@@ -19,7 +19,12 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="../../src/SimpleJson.cs" Link="Source/SimpleJson.cs" />
+    <Compile Include="../../src/Api/Json.cs" Link="Source/Json.cs" />
+    <Compile Include="../../src/Api/CookieJar.cs" Link="Source/CookieJar.cs" />
+    <Compile Include="../../src/Localization.cs" Link="Source/Localization.cs" />
     <Compile Include="../../src/Radio/RadioBands.cs" Link="Source/RadioBands.cs" />
+    <Compile Include="../../src/Api/StationDescriptor.cs" Link="Source/StationDescriptor.cs" />
+    <Compile Include="../../src/Api/StationTrack.cs" Link="Source/StationTrack.cs" />
     <Compile Include="../../src/Rust/CorePacker.cs" Link="Source/CorePacker.cs" />
   </ItemGroup>
 </Project>

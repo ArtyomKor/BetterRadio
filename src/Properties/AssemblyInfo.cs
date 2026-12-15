@@ -2,7 +2,7 @@
 using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("BetterRadio")]
-[assembly: AssemblyDescription("In-game Yandex Music and Spotify radio mod for My Summer Car / My Winter Car")]
+[assembly: AssemblyDescription("Improved radio for My Summer Car / My Winter Car")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("ArtyomK")]
 [assembly: AssemblyProduct("BetterRadio")]
@@ -13,5 +13,5 @@ using System.Runtime.InteropServices;
 [assembly: ComVisible(false)]
 [assembly: Guid("4ee61923-b696-47cf-8a3b-e5ef83fb5e91")]
 
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]

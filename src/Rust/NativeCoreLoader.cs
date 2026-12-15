@@ -25,7 +25,7 @@ namespace BetterRadio
         {
             byte[] encrypted = ReadResource();
             if (encrypted == null || encrypted.Length == 0)
-                throw new InvalidOperationException("В BetterRadio.dll не найден встроенный ресурс " + ResourceName);
+                throw new InvalidOperationException(Localization.Format("core_resource_missing", ResourceName));
 
             byte[] payload = Xor(encrypted);
             byte[] dllBytes = CorePacker.Decompress(payload);
@@ -53,7 +53,7 @@ namespace BetterRadio
             IntPtr module = LoadLibraryW(path);
             if (module == IntPtr.Zero)
                 throw new InvalidOperationException(
-                    "LoadLibraryW failed (Win32=" + Marshal.GetLastWin32Error() + "): " + path);
+                    Localization.Format("core_load_failed", Marshal.GetLastWin32Error(), path));
             return module;
         }
 

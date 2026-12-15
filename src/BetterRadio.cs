@@ -12,27 +12,55 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "1.3.0";
-        public override string Description => "Внутриигровое радио: Яндекс Музыка и Spotify";
+        public override string Version => "2.0.0";
+        public override string Description
+        {
+            get
+            {
+                try
+                {
+                    Game game = ModLoader.CurrentGame;
+                    if (game == Game.MySummerCar) return Localization.Get("mod_description_msc");
+                    if (game == Game.MyWinterCar) return Localization.Get("mod_description_mwc");
+                }
+                catch { }
+                return Localization.Get("mod_description");
+            }
+        }
         public override Game SupportedGames => Game.MySummerCar_And_MyWinterCar;
 
-        private SettingsText statusText;
         private SettingsText nowPlayingText;
         private SettingsKeybind skipKeybind;
-        private Authorization authorization = new Authorization();
 
         public override void ModSetup()
         {
+            SetupFunction(Setup.OnMenuLoad, Mod_OnMenuLoad);
             SetupFunction(Setup.OnLoad, Mod_OnLoad);
             SetupFunction(Setup.ModSettings, Mod_Settings);
         }
 
         private void Mod_OnLoad()
         {
-            authorization.LoadTokensFromDisk();
+            BuiltInStations.EnsureRegistered();
 
             GameObject radioController = new GameObject("BetterRadioController");
             radioController.AddComponent<RadioController>();
+        }
+
+        private void Mod_OnMenuLoad()
+        {
+            try
+            {
+                // Pre-initialize the hidden Spotify WebView2 while the game scene
+                // is not loaded yet, so it cannot interrupt in-game input/camera.
+                BuiltInStations.EnsureRegistered();
+                Authorization auth = new Authorization();
+                auth.LoadTokensFromDisk();
+                bool hasPremiumToken = auth.GetToken("spotify") != null && SpotifyPremiumAuth.IsConfigured;
+                if (!hasPremiumToken && SpotifyStation.HasSavedWebLogin())
+                    RustBridge.EnsureSpotifyWeb();
+            }
+            catch { }
         }
     }
 }

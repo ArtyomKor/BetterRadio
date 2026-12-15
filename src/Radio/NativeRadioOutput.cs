@@ -18,7 +18,11 @@ namespace BetterRadio
         private AudioSource _folk;
         private AudioSource _static;
         private AudioSource _staticAntenna;
+        private AudioHighPassFilter _staticHighPass;
         private AudioClip _streamClip;
+        private bool _savedHighPassState;
+        private bool _origHighPassEnabled;
+        private float _origHighPassCutoff;
 
         private AudioClip _origStaticClip;
         private bool _origStaticLoop;
@@ -48,6 +52,19 @@ namespace BetterRadio
             _static.volume = Mathf.Clamp01(volume);
         }
 
+        /// <summary>Применяет ручку Bass домашней системы к фильтру нашего потока.</summary>
+        public void SetBassCutoff(float bassValue)
+        {
+            if (!_streaming || _staticHighPass == null) return;
+            float cutoff = bassValue <= 1.0f ? bassValue * 300f : bassValue;
+            cutoff = Mathf.Clamp(cutoff, 10f, 22000f);
+            if (Mathf.Abs(_staticHighPass.cutoffFrequency - cutoff) > 0.01f || !_staticHighPass.enabled)
+            {
+                _staticHighPass.cutoffFrequency = cutoff;
+                _staticHighPass.enabled = true;
+            }
+        }
+
         public void Refresh()
         {
             if (_static != null) return;
@@ -67,6 +84,8 @@ namespace BetterRadio
                     case "StaticAntenna": _staticAntenna = src; break;
                 }
             }
+            if (_static != null)
+                _staticHighPass = _static.GetComponent<AudioHighPassFilter>();
         }
 
         public void BeginStream()
@@ -79,6 +98,12 @@ namespace BetterRadio
             _origStaticLoop = _static.loop;
             _origStaticTime = _static.time;
             _origStaticWasPlaying = _static.isPlaying;
+            _savedHighPassState = _staticHighPass != null;
+            if (_staticHighPass != null)
+            {
+                _origHighPassEnabled = _staticHighPass.enabled;
+                _origHighPassCutoff = _staticHighPass.cutoffFrequency;
+            }
 
             _others.Clear();
             SaveAndDisable(_channel1);
@@ -151,6 +176,13 @@ namespace BetterRadio
             _streaming = false;
 
             RadioStream.EndPlayback();
+
+            if (_savedHighPassState && _staticHighPass != null)
+            {
+                _staticHighPass.cutoffFrequency = _origHighPassCutoff;
+                _staticHighPass.enabled = _origHighPassEnabled;
+                _savedHighPassState = false;
+            }
 
             if (_static != null)
             {

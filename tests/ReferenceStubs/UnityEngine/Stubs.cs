@@ -107,6 +107,14 @@ namespace UnityEngine
         public static float time { get { return 0f; } }
     }
 
+    public static class Screen
+    {
+        public static bool fullScreen { get; set; }
+        public static int width { get { return 1920; } }
+        public static int height { get { return 1080; } }
+        public static void SetResolution(int width, int height, bool fullscreen) { }
+    }
+
     public class AudioClip : Object
     {
         public delegate void PCMReaderCallback(float[] data);
@@ -134,15 +142,27 @@ namespace UnityEngine
         public void Stop() { }
     }
 
+    public class AudioHighPassFilter : Behaviour
+    {
+        public float cutoffFrequency { get; set; }
+    }
+
     public class Camera : Behaviour
     {
         public static Camera main { get { return null; } }
         public Ray ScreenPointToRay(Vector3 position) { return new Ray(); }
     }
 
+    public enum SystemLanguage
+    {
+        English = 0,
+        Russian = 14
+    }
+
     public static class Application
     {
         public static string persistentDataPath { get { return System.IO.Path.GetTempPath(); } }
+        public static SystemLanguage systemLanguage { get { return SystemLanguage.English; } }
         public static void OpenURL(string url) { }
     }
 

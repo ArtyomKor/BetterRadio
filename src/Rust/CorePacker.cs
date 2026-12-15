@@ -14,11 +14,11 @@ namespace BetterRadio
         internal static byte[] Decompress(byte[] payload)
         {
             if (payload == null || payload.Length < 5)
-                throw new InvalidOperationException("Повреждён встроенный ресурс radio_core");
+                throw new InvalidOperationException(Localization.Get("core_invalid_payload"));
 
             int outputSize = payload[0] | (payload[1] << 8) | (payload[2] << 16) | (payload[3] << 24);
             if (outputSize <= 0)
-                throw new InvalidOperationException("Некорректный размер встроенного ядра: " + outputSize);
+                throw new InvalidOperationException(Localization.Format("core_invalid_size", outputSize));
 
             byte[] output = new byte[outputSize];
             int ip = 4;
@@ -38,7 +38,7 @@ namespace BetterRadio
                 if (litLen > 0)
                 {
                     if (ip + litLen > end || op + litLen > outputSize)
-                        throw new InvalidOperationException("Ошибка распаковки LZ4 (literals)");
+                        throw new InvalidOperationException(Localization.Get("core_lz4_literals"));
                     Buffer.BlockCopy(payload, ip, output, op, litLen);
                     ip += litLen;
                     op += litLen;
@@ -46,10 +46,10 @@ namespace BetterRadio
 
                 if (ip >= end) break;
 
-                if (ip + 2 > end) throw new InvalidOperationException("Ошибка распаковки LZ4 (offset)");
+                if (ip + 2 > end) throw new InvalidOperationException(Localization.Get("core_lz4_offset"));
                 int offset = payload[ip] | (payload[ip + 1] << 8);
                 ip += 2;
-                if (offset <= 0 || offset > op) throw new InvalidOperationException("Ошибка распаковки LZ4 (offset value)");
+                if (offset <= 0 || offset > op) throw new InvalidOperationException(Localization.Get("core_lz4_offset_value"));
 
                 int matchLen = token & 0x0F;
                 if (matchLen == 15)
@@ -60,7 +60,7 @@ namespace BetterRadio
                 matchLen += 4;
 
                 if (op + matchLen > outputSize)
-                    throw new InvalidOperationException("Ошибка распаковки LZ4 (match overflow)");
+                    throw new InvalidOperationException(Localization.Get("core_lz4_match_overflow"));
 
                 int srcPos = op - offset;
                 for (int k = 0; k < matchLen; k++)
@@ -69,7 +69,7 @@ namespace BetterRadio
             }
 
             if (op != outputSize)
-                throw new InvalidOperationException("Ошибка распаковки LZ4: размер " + op + " != " + outputSize);
+                throw new InvalidOperationException(Localization.Format("core_lz4_size_mismatch", op, outputSize));
 
             return output;
         }

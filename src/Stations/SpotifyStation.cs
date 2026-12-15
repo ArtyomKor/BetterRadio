@@ -1,0 +1,465 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using BetterRadio.Api;
+using MSCLoader;
+using UnityEngine;
+
+namespace BetterRadio
+{
+    internal sealed class SpotifyStation : RadioStation
+    {
+        private const float WebStartRetrySeconds = 5f;
+        private const float AuthStartupSeconds = 8f;
+        private const float AuthSettleSeconds = 2f;
+
+        private readonly Authorization _auth;
+        private readonly SpotifyPremiumAuth _premiumAuth;
+        private readonly StationDescriptor _descriptor;
+        private readonly object _stateLock = new object();
+        private bool _running;
+        private int _generation;
+        private string _pendingError;
+        private bool _hasPendingError;
+        private string _lastStatus;
+        private bool _premiumChecking;
+        private bool _premiumChecked;
+        private bool _premiumUsable;
+        private string _premiumTokenChecked = "";
+        private string _premiumError = "";
+        private DateTime _premiumNextCheckUtc = DateTime.MinValue;
+        internal event Action<string> StatusChanged;
+
+        public SpotifyStation(Authorization auth, SpotifyPremiumAuth premiumAuth)
+        {
+            _auth = auth;
+            _premiumAuth = premiumAuth;
+            _descriptor = new StationDescriptor("spotify", Localization.Get("spotify_name"), "SPOTIFY")
+            {
+                MinFrequencyMHz = 86.0f,
+                MaxFrequencyMHz = 88.0f,
+                ChannelOrder = 20
+            };
+        }
+
+        public override StationDescriptor Descriptor { get { return _descriptor; } }
+
+        public bool HasCredentials
+        {
+            get
+            {
+                if (HasPremiumToken()) return true;
+                try { if (RustBridge.IsSpotifyWebLoggedIn()) return true; }
+                catch { }
+                return _auth.HasValidToken("spotify");
+            }
+        }
+
+        internal bool HasPremiumToken()
+        {
+            if (!SpotifyPremiumAuth.IsConfigured) return false;
+            TokenData token = _auth.GetToken("spotify");
+            return token != null && (!string.IsNullOrEmpty(token.AccessToken) || !string.IsNullOrEmpty(token.RefreshToken));
+        }
+
+        private static string WebLoginFlagPath
+        {
+            get
+            {
+                return Path.Combine(
+                    Path.Combine(Application.persistentDataPath, "BetterRadio"),
+                    "SpotifyWebLogin.flag");
+            }
+        }
+
+        internal static bool HasSavedWebLogin()
+        {
+            try { return File.Exists(WebLoginFlagPath); } catch { return false; }
+        }
+
+        private static void MarkWebLogin(bool loggedIn)
+        {
+            try
+            {
+                string path = WebLoginFlagPath;
+                if (loggedIn)
+                {
+                    string dir = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    if (!File.Exists(path)) File.WriteAllText(path, "1");
+                }
+                else if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch { }
+        }
+
+        private void StartPremiumCheckIfNeeded(bool force)
+        {
+            if (!HasPremiumToken()) return;
+            string token = _auth.GetAccessToken("spotify") ?? "";
+            lock (_stateLock)
+            {
+                if (_premiumChecking) return;
+                if (!force && _premiumChecked && token == _premiumTokenChecked &&
+                    DateTime.UtcNow < _premiumNextCheckUtc) return;
+                _premiumChecking = true;
+                _premiumTokenChecked = token;
+            }
+            var thread = new Thread(() =>
+            {
+                bool usable = false;
+                string error = "";
+                try
+                {
+                    string tokenError;
+                    string access = SpotifyPremiumAuth.GetValidAccessToken(_auth, out tokenError);
+                    if (!string.IsNullOrEmpty(access))
+                    {
+                        bool premium, market;
+                        SpotifyWebApi.CheckPremiumAndMarket(access, out premium, out market, out error);
+                        usable = premium && market;
+                    }
+                    else
+                    {
+                        error = tokenError ?? Localization.Get("spotify_premium_required");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+                lock (_stateLock)
+                {
+                    _premiumChecked = true;
+                    _premiumUsable = usable;
+                    _premiumError = usable ? "" : error;
+                    _premiumChecking = false;
+                    _premiumNextCheckUtc = DateTime.UtcNow.AddSeconds(60);
+                }
+            });
+            thread.IsBackground = true;
+            thread.Name = "SpotifyPremiumCheck";
+            thread.Start();
+        }
+
+        public override StationAvailability GetAvailability()
+        {
+            if (HasPremiumToken())
+            {
+                StartPremiumCheckIfNeeded(false);
+                bool usable, checking, checkedFlag;
+                lock (_stateLock)
+                {
+                    usable = _premiumUsable;
+                    checking = _premiumChecking;
+                    checkedFlag = _premiumChecked;
+                }
+                if (usable) return StationAvailability.Available;
+                // Fall back to the browser/web-player session if one exists.
+                try
+                {
+                    if (RustBridge.IsSpotifyWebLoggedIn() || HasSavedWebLogin()) return StationAvailability.Available;
+                }
+                catch { }
+                if (checking || !checkedFlag) return StationAvailability.Pending;
+                return GetWebAvailability();
+            }
+            return GetWebAvailability();
+        }
+
+        private StationAvailability GetWebAvailability()
+        {
+            bool loggedIn = false;
+            try { loggedIn = RustBridge.IsSpotifyWebLoggedIn(); } catch { }
+            if (loggedIn)
+            {
+                MarkWebLogin(true);
+                return StationAvailability.Available;
+            }
+            // Do not launch the hidden WebView2 from availability checks: starting
+            // WebView2 at game load can steal input focus from the game. Use the
+            // persisted login flag; WebView2 starts only when Spotify is actually
+            // selected or when the user opens the login window.
+            if (HasSavedWebLogin()) return StationAvailability.Available;
+            return StationAvailability.Unavailable;
+        }
+
+        private void QueueError(int generation, string message)
+        {
+            lock (_stateLock)
+            {
+                if (generation != _generation) return;
+                _pendingError = message;
+                _hasPendingError = true;
+            }
+        }
+
+        public override bool Start(StationContext context)
+        {
+            try
+            {
+                bool premiumUsable;
+                lock (_stateLock) premiumUsable = _premiumUsable;
+                if (HasPremiumToken() && premiumUsable)
+                {
+                    string tokenError;
+                    string token = SpotifyPremiumAuth.GetValidAccessToken(_auth, out tokenError);
+                    if (string.IsNullOrEmpty(token))
+                    {
+                        string message = tokenError ?? "Spotify auth error";
+                        context.ReportError(message);
+                        context.LogError(message);
+                        return false;
+                    }
+                    List<string> uris = SpotifyWebApi.GetTrackUris(token);
+                    if (uris.Count == 0)
+                    {
+                        string message = Localization.Get("spotify_premium_no_tracks");
+                        context.ReportError(message);
+                        context.LogError(message);
+                        return false;
+                    }
+                    if (!context.Audio.StartService("spotify", token))
+                    {
+                        string message = Localization.Get("spotify_start_failed");
+                        context.ReportError(message);
+                        context.LogError(message);
+                        return false;
+                    }
+                    int generation;
+                    lock (_stateLock)
+                    {
+                        _running = true;
+                        _generation++;
+                        generation = _generation;
+                        _pendingError = null;
+                        _hasPendingError = false;
+                    }
+                    context.SetStatus("connecting", "", "");
+                    var worker = new Thread(() => PrepareSdkPlayback(context, token, uris, generation));
+                    worker.IsBackground = true;
+                    worker.Name = "SpotifyPremiumWorker";
+                    worker.Start();
+                    return true;
+                }
+
+                // Legacy hidden web-player mode (cookies login).
+                if (!RustBridge.IsSpotifyWebLoggedIn() && !HasSavedWebLogin())
+                {
+                    string message = Localization.Get("spotify_login_needed");
+                    context.ReportError(message);
+                    context.Log(message);
+                    return false;
+                }
+                bool started = context.Audio.StartService("spotify", "");
+                if (!started)
+                {
+                    string message = Localization.Get("spotify_start_failed");
+                    context.ReportError(message);
+                    context.LogError(message);
+                }
+                return started;
+            }
+            catch (Exception ex)
+            {
+                string message = Localization.Format("spotify_start_error", ex.Message);
+                context.ReportError(message);
+                context.LogError(message);
+                return false;
+            }
+        }
+
+        private void PrepareSdkPlayback(StationContext context, string token, List<string> uris, int generation)
+        {
+            try
+            {
+                string deviceId = "";
+                DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+                while (DateTime.UtcNow < deadline)
+                {
+                    lock (_stateLock) { if (!_running || generation != _generation) return; }
+                    string id = RustBridge.GetSpotifySdkDeviceId();
+                    if (!string.IsNullOrEmpty(id)) { deviceId = id; break; }
+                    Thread.Sleep(200);
+                }
+                if (string.IsNullOrEmpty(deviceId))
+                {
+                    QueueError(generation, Localization.Get("spotify_premium_sdk_timeout"));
+                    return;
+                }
+                string error;
+                if (!SpotifyWebApi.Play(token, deviceId, uris, out error))
+                {
+                    QueueError(generation, "Spotify playback error: " + error);
+                }
+            }
+            catch (Exception ex)
+            {
+                QueueError(generation, ex.Message);
+            }
+        }
+
+        public override void Stop()
+        {
+            lock (_stateLock)
+            {
+                _running = false;
+                _generation++;
+                _pendingError = null;
+                _hasPendingError = false;
+            }
+            if (Context != null) Context.Audio.Stop();
+        }
+
+        public override void Tick()
+        {
+            if (HasPremiumToken()) StartPremiumCheckIfNeeded(false);
+            try
+            {
+                bool webLogged = RustBridge.IsSpotifyWebLoggedIn();
+                if (webLogged) MarkWebLogin(true);
+                else if (RustBridge.IsSpotifyWebCheckDone()) MarkWebLogin(false);
+            }
+            catch { }
+            string error = null;
+            lock (_stateLock)
+            {
+                if (_hasPendingError)
+                {
+                    error = _pendingError;
+                    _hasPendingError = false;
+                    _pendingError = null;
+                }
+            }
+            StationContext context = Context;
+            if (context != null && error != null)
+            {
+                context.ReportError(error);
+                context.LogError(error);
+            }
+
+            string status = BuildStatus();
+            if (status != _lastStatus)
+            {
+                _lastStatus = status;
+                Action<string> handler = StatusChanged;
+                if (handler != null)
+                {
+                    try { handler(status); } catch { }
+                }
+            }
+        }
+
+        internal string GetStatusSnapshot()
+        {
+            return BuildStatus();
+        }
+
+        private string BuildStatus()
+        {
+            bool web = false;
+            try { web = RustBridge.IsSpotifyWebLoggedIn() || HasSavedWebLogin(); } catch { web = HasSavedWebLogin(); }
+            string status;
+            bool premiumUsable, premiumChecked, premiumChecking;
+            string premiumError;
+            lock (_stateLock)
+            {
+                premiumUsable = _premiumUsable;
+                premiumChecked = _premiumChecked;
+                premiumChecking = _premiumChecking;
+                premiumError = _premiumError;
+            }
+            if (HasPremiumToken() && premiumUsable)
+            {
+                status = Localization.Get("spotify_status_in") + " (Premium API / Web Playback SDK)";
+            }
+            else if (web)
+            {
+                status = Localization.Get("spotify_status_in") + " (web player)";
+                if (HasPremiumToken() && !string.IsNullOrEmpty(premiumError))
+                    status += " | " + premiumError;
+            }
+            else if (HasPremiumToken() && (premiumChecking || !premiumChecked))
+            {
+                status = Localization.Get("spotify_premium_checking");
+            }
+            else if (HasPremiumToken())
+            {
+                status = (string.IsNullOrEmpty(premiumError) ? Localization.Get("spotify_premium_required") : premiumError)
+                    + " | " + Localization.Get("spotify_hidden_no_login");
+            }
+            else
+            {
+                status = Localization.Get("spotify_status_out") + " | " + Localization.Get("spotify_hidden_no_login");
+            }
+            string message = _premiumAuth.Message;
+            if (!string.IsNullOrEmpty(message)) status += " | " + message;
+            return status;
+        }
+    }
+
+    internal sealed class SpotifyStationModule : IRadioStationModule
+    {
+        private Authorization _auth;
+        private SpotifyPremiumAuth _premiumAuth;
+        private SpotifyStation _station;
+
+        public string Id { get { return "spotify"; } }
+        public string Name { get { return "Spotify"; } }
+
+        public void Initialize(IBetterRadioHost host)
+        {
+            _auth = new Authorization();
+            _auth.LoadTokensFromDisk();
+            _premiumAuth = new SpotifyPremiumAuth();
+            _station = new SpotifyStation(_auth, _premiumAuth);
+            host.RegisterStation(_station);
+            host.AddSettingsSection(BuildSettings);
+        }
+
+        private void BuildSettings(StationSettingsPanel panel)
+        {
+            panel.AddHeader(Localization.Get("spotify_name"));
+            StationSettingsLabel label = panel.AddText(_station.GetStatusSnapshot());
+            panel.AddButton(Localization.Get("spotify_login_button"), () =>
+            {
+                try { RustBridge.ToggleSpotifyWindow(); }
+                catch (Exception ex) { ModConsole.Error("[BetterRadio] " + Localization.Format("spotify_window_error", ex.Message)); }
+            });
+            StationSettingsButton signInButton = null;
+            StationSettingsButton signOutButton = null;
+            Action refreshButtons = () =>
+            {
+                bool signedIn = _station.HasPremiumToken();
+                if (signInButton != null) signInButton.SetVisible(!signedIn);
+                if (signOutButton != null) signOutButton.SetVisible(signedIn);
+            };
+            signInButton = panel.AddButtonWithVisibility(Localization.Get("spotify_premium_signin_button"), () =>
+            {
+                _premiumAuth.StartSignIn(_auth, () =>
+                {
+                    label.SetValue(_station.GetStatusSnapshot());
+                    refreshButtons();
+                });
+                label.SetValue(_station.GetStatusSnapshot());
+                refreshButtons();
+            });
+            signOutButton = panel.AddButtonWithVisibility(Localization.Get("spotify_premium_signout_button"), () =>
+            {
+                _premiumAuth.SignOut(_auth);
+                label.SetValue(_station.GetStatusSnapshot());
+                refreshButtons();
+            });
+            _station.StatusChanged += text =>
+            {
+                label.SetValue(text);
+                refreshButtons();
+            };
+            refreshButtons();
+        }
+    }
+}

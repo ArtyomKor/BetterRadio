@@ -1,22 +1,18 @@
 using System.Collections.Generic;
+using BetterRadio.Api;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
 namespace BetterRadio
 {
     /// <summary>
-    /// Домашний стерео/бумбокс ("Stereos") использует общий узел RADIO/RadioChannels,
-    /// но не имеет ручки частоты: каналы переключаются кнопкой (FSM ChangeChannel).
-    /// Мод добавляет в цикл каналов отдельные станции YANDEX и SPOTIFY и не трогает
-    /// штатные станции: при замыкании цикла FSM замораживается на стандартном
-    /// канале, LCD показывает нашу станцию, а при выходе из неё стандартный канал
-    /// возвращается на место.
+    /// Home stereo / boombox ("Stereos") shares RADIO/RadioChannels but has no
+    /// tuning knob: channels are cycled by the ChangeChannel FSM. The mod adds
+    /// all registered home-stereo stations (ordered by ChannelOrder) before the
+    /// first vanilla station while keeping the vanilla cycle untouched.
     /// </summary>
-    public class BoomboxRadio
+    public class BoomboxRadio : IChannelCycleRadio
     {
-        private const string DisplayYandex = "YANDEX";
-        private const string DisplaySpotify = "SPOTIFY";
-
         public PlayMakerFSM ChangeChannelFsm;
         public PlayMakerFSM ChangeTrackFsm;
         public PlayMakerFSM SettingsFsm;
@@ -27,30 +23,46 @@ namespace BetterRadio
         private readonly HashSet<string> _seenStations = new HashSet<string>();
         private string _lastStation = "";
         private string _savedStation = "";
+        private string _displayText = "";
         private bool _customActive;
-        private int _customIndex; // 0 = нет, 1 = Yandex, 2 = Spotify
+        private int _customIndex;
         private bool _frozen;
         private readonly List<PlayMakerFSM> _pausedFsms = new List<PlayMakerFSM>();
         private PlayMakerFSM _radioChannelsFsm;
+        private IList<RadioStation> _cycleStations = new RadioStation[0];
 
-        public string SelectedService
+        public string SelectedStationId
         {
             get
             {
-                if (!_customActive) return "";
-                if (_customIndex == 1) return RadioBands.ServiceYandex;
-                if (_customIndex == 2) return RadioBands.ServiceSpotify;
-                return "";
+                if (!_customActive || _cycleStations == null
+                    || _customIndex < 0 || _customIndex >= _cycleStations.Count)
+                    return "";
+                try
+                {
+                    RadioStation station = _cycleStations[_customIndex];
+                    return station != null && station.Descriptor != null ? station.Descriptor.Id : "";
+                }
+                catch { return ""; }
             }
         }
 
-        /// <summary>Текущая громкость ручки домашней системы (0..1), -1 если не найдена.</summary>
         public float SettingsVolume
         {
             get
             {
                 if (SettingsFsm == null) return -1f;
                 var v = SettingsFsm.FsmVariables.GetFsmFloat("Volume");
+                return v != null ? v.Value : -1f;
+            }
+        }
+
+        public float SettingsBass
+        {
+            get
+            {
+                if (SettingsFsm == null) return -1f;
+                var v = SettingsFsm.FsmVariables.GetFsmFloat("Bass");
                 return v != null ? v.Value : -1f;
             }
         }
@@ -129,11 +141,10 @@ namespace BetterRadio
             return _frozen || ChangeChannelFsm.enabled;
         }
 
-        public void Tick(Transform radioChannels)
+        public void Tick(Transform radioChannels, IList<RadioStation> cycleStations)
         {
+            _cycleStations = cycleStations ?? new RadioStation[0];
             if (ChangeChannelFsm == null || Display == null || Root == null) return;
-            // Возобновляем радио-тракт только после остановки потока, чтобы
-            // NativeRadioOutput.EndStream не затёр выставленные FSM mute/volume.
             if (!_customActive && (_radioChannelsFsm != null || _pausedFsms.Count > 0))
                 ResumeStereoFsms();
             if (!Root.gameObject.activeInHierarchy)
@@ -146,22 +157,39 @@ namespace BetterRadio
             {
                 if (!IsRadioModeOn())
                 {
-                    CancelCustom(false);
+                    CancelCustom(true);
                     return;
                 }
+                string currentDisplay = Display.text ?? "";
+                if (IsStandbyText(currentDisplay))
+                {
+                    // The radio was switched off by the game ("stand by" on the main LCD).
+                    CancelCustom(true);
+                    return;
+                }
+                // Keep our station name on the main LCD if the game changed it
+                // (for example while adjusting volume/bass).
+                if (!string.IsNullOrEmpty(_displayText) && currentDisplay != _displayText)
+                    SetDisplay(_displayText);
                 if (radioChannels != null && !IsUnder(radioChannels, Root))
                 {
                     CancelCustom(true);
                     return;
                 }
-                if (ChangeChannelFsm.enabled) ChangeChannelFsm.enabled = false;
+                if (_cycleStations.Count == 0 || _customIndex < 0 || _customIndex >= _cycleStations.Count)
+                {
+                    LeaveCustomToStandard();
+                    return;
+                }
+                // Keep ChangeChannelFsm enabled: it also drives the hover tooltip
+                // ("RADIO CHANNEL"). Its click side effects are neutralized below.
                 EnsureStereoFsmsPaused(radioChannels);
                 if (ClickedChannelButton())
                 {
-                    if (_customIndex == 1)
+                    if (_customIndex + 1 < _cycleStations.Count)
                     {
-                        _customIndex = 2;
-                        SetDisplay(DisplaySpotify);
+                        _customIndex++;
+                        UpdateDisplay();
                     }
                     else
                     {
@@ -169,36 +197,50 @@ namespace BetterRadio
                         return;
                     }
                 }
-                SetDisplay(_customIndex == 1 ? DisplayYandex : DisplaySpotify);
                 return;
             }
 
             if (!IsRadioModeOn())
             {
-                _seenStations.Clear();
-                _lastStation = "";
+                // Do not clear the seen list on short transient FSM toggles
+                // (for example while the game handles a channel-button click).
+                if (IsStandbyText(Display.text))
+                {
+                    _seenStations.Clear();
+                    _lastStation = "";
+                }
                 return;
             }
 
             string text = Display.text ?? "";
-            if (text.Length == 0 || text == DisplayYandex || text == DisplaySpotify) return;
+            if (text.Length == 0) return;
             if (text == _lastStation) return;
             _lastStation = text;
 
             if (_seenStations.Contains(text))
             {
-                // Цикл штатных каналов замкнулся — вставляем перед этим каналом
-                // две отдельные станции YANDEX и SPOTIFY.
+                if (_cycleStations.Count == 0) return;
                 _savedStation = text;
                 _customActive = true;
-                _customIndex = 1;
+                _customIndex = 0;
                 _frozen = true;
-                ChangeChannelFsm.enabled = false;
                 PauseStereoFsms(radioChannels);
-                SetDisplay(DisplayYandex);
+                UpdateDisplay();
                 return;
             }
             _seenStations.Add(text);
+        }
+
+        public bool SkipCustomStation()
+        {
+            if (!_customActive) return false;
+            if (_cycleStations != null && _customIndex + 1 < _cycleStations.Count)
+            {
+                _customIndex++;
+                UpdateDisplay();
+                return true;
+            }
+            return false;
         }
 
         private void LeaveCustomToStandard()
@@ -208,6 +250,7 @@ namespace BetterRadio
             _frozen = false;
             string restore = _savedStation;
             SetDisplay(restore);
+            _displayText = "";
             _seenStations.Clear();
             if (!string.IsNullOrEmpty(restore)) _seenStations.Add(restore);
             _lastStation = restore ?? "";
@@ -221,15 +264,41 @@ namespace BetterRadio
 
         private void CancelCustom(bool reEnableChannelFsm)
         {
-            if (_customActive && !string.IsNullOrEmpty(_savedStation))
-                SetDisplay(_savedStation);
             _customActive = false;
             _customIndex = 0;
             _frozen = false;
+            _displayText = "";
             _seenStations.Clear();
             _lastStation = "";
             if (reEnableChannelFsm && ChangeChannelFsm != null)
                 ChangeChannelFsm.enabled = true;
+        }
+
+        private void UpdateDisplay()
+        {
+            if (!_customActive || _cycleStations == null
+                || _customIndex < 0 || _customIndex >= _cycleStations.Count)
+                return;
+            string shortName = "";
+            try
+            {
+                RadioStation station = _cycleStations[_customIndex];
+                if (station != null && station.Descriptor != null)
+                {
+                    shortName = station.Descriptor.ShortName;
+                    if (string.IsNullOrEmpty(shortName)) shortName = station.Descriptor.Name;
+                }
+            }
+            catch { }
+            _displayText = shortName ?? "";
+            SetDisplay(_displayText);
+        }
+
+        private static bool IsStandbyText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            string lower = text.Trim().ToLowerInvariant();
+            return lower.Contains("stand by") || lower.Contains("standby") || lower == "off";
         }
 
         private void PauseStereoFsms(Transform radioChannels)
@@ -242,10 +311,6 @@ namespace BetterRadio
                 rc.enabled = false;
                 _radioChannelsFsm = rc;
             }
-            // Глушим второстепенные FSM стереосистемы (CD-проигрыватель, тембр,
-            // крышка и т.п.), которые вместе с WebView2 создают лишнюю нагрузку.
-            // Оставляем живыми ручку громкости, её FSM Settings, RadioCDSwitch и
-            // ChangeTrack. RadioChannels уже обработан отдельно выше.
             PlayMakerFSM[] fsms = Root.GetComponentsInChildren<PlayMakerFSM>(true);
             if (fsms != null)
             {
@@ -256,8 +321,12 @@ namespace BetterRadio
                     if (!fsm.enabled) continue;
                     if (fsm == ChangeChannelFsm || fsm == ChangeTrackFsm || fsm == SettingsFsm) continue;
                     string goName = fsm.gameObject != null ? fsm.gameObject.name : "";
-                    if (goName == "RadioCDSwitch") continue;
-                    if (goName == "Volume") continue;
+                    if (goName == "RadioCDSwitch" || goName == "Volume" ||
+                        goName == "Settings" || goName == "Vol" || goName == "Bass") continue;
+                    if (goName == "TrackChannelSwitch" && fsm != ChangeChannelFsm && fsm != ChangeTrackFsm) continue;
+                    if (fsm.FsmName == "GUIinteraction") continue;
+                    Transform screen = Display != null ? Display.transform.parent : null;
+                    if (screen != null && IsUnder(fsm.transform, screen)) continue;
                     fsm.enabled = false;
                     _pausedFsms.Add(fsm);
                 }
@@ -302,7 +371,7 @@ namespace BetterRadio
 
         private void SetDisplay(string value)
         {
-            if (Display != null) Display.text = value;
+            if (Display != null) Display.text = value ?? "";
         }
 
         private bool ClickedChannelButton()

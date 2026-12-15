@@ -58,10 +58,12 @@ jobs:
         env:
           YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
           YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
         run: |
           cid=$(docker create \
             -e YANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" \
             -e YANDEX_CLIENT_SECRET="$YANDEX_CLIENT_SECRET" \
+            -e SPOTIFY_CLIENT_ID="$SPOTIFY_CLIENT_ID" \
             "$IMAGE:$IMAGE_TAG")
           echo "CONTAINER_ID=$cid" >> "$GITHUB_ENV"
           tar --exclude=.git --exclude=out --exclude=bin --exclude=obj --exclude=target \

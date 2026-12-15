@@ -5,8 +5,8 @@ using System.Text;
 namespace BetterRadio
 {
     /// <summary>
-    /// Managed facade over the native radio core (Yandex Music HTTP/decoder,
-    /// Spotify WebView2 + WASAPI capture, playback status and OAuth helpers).
+    /// Managed facade over the native radio core (audio ring buffer/decode,
+    /// Spotify WebView2 capture platform, generic HTTP and playback status).
     /// Thread-safe lazy initialization; audio hot path avoids locks after init.
     /// </summary>
     public static class RustBridge
@@ -26,52 +26,6 @@ namespace BetterRadio
                     return _api;
                 }
             }
-        }
-
-        /// <summary>Refreshes an OAuth access token using a refresh token.</summary>
-        public static string RefreshToken(string provider, string refreshToken, string clientId)
-        {
-            NativeApi api = Api;
-            using (var p = new Utf8String(provider))
-            using (var r = new Utf8String(refreshToken))
-            using (var c = new Utf8String(clientId))
-            {
-                return TakeString(api, api.RefreshOAuthToken(p.Pointer, r.Pointer, c.Pointer));
-            }
-        }
-
-        /// <summary>Requests a Yandex Device Flow code (JSON).</summary>
-        public static string RequestYandexDeviceCode()
-        {
-            NativeApi api = Api;
-            return TakeString(api, api.RequestYandexDeviceCode());
-        }
-
-        /// <summary>Polls Yandex Device Flow token status (JSON).</summary>
-        public static string PollYandexDeviceToken(string deviceCode)
-        {
-            NativeApi api = Api;
-            using (var d = new Utf8String(deviceCode))
-            {
-                return TakeString(api, api.PollYandexDeviceToken(d.Pointer));
-            }
-        }
-
-        /// <summary>Starts continuous Yandex "My Wave" playback in a background thread.</summary>
-        public static bool StartYandexStation(string accessToken)
-        {
-            NativeApi api = Api;
-            using (var t = new Utf8String(accessToken))
-            {
-                return api.StartYandexStation(t.Pointer);
-            }
-        }
-
-        /// <summary>Starts Spotify playback through the hidden official web player (Plan Z).</summary>
-        public static bool StartSpotifyStation()
-        {
-            NativeApi api = Api;
-            return api.StartSpotifyStation(IntPtr.Zero);
         }
 
         /// <summary>Stops the active station and releases native buffers.</summary>
@@ -116,10 +70,173 @@ namespace BetterRadio
             return Api.SpotifyWebLoggedIn();
         }
 
+        /// <summary>True once the Spotify web player has reported its auth state (or failed to start).</summary>
+        public static bool IsSpotifyWebCheckDone()
+        {
+            return Api.SpotifyWebCheckDone();
+        }
+
         /// <summary>Starts the hidden WebView2 environment if it is not running yet.</summary>
         public static bool EnsureSpotifyWeb()
         {
             return Api.SpotifyWebStart();
+        }
+
+        /// <summary>Returns the Spotify Web Playback SDK device id (empty until ready).</summary>
+        public static string GetSpotifySdkDeviceId()
+        {
+            NativeApi api = Api;
+            return TakeString(api, api.SpotifySdkDeviceId());
+        }
+
+        /// <summary>Starts a generic station backend: spotify, url or pcm.</summary>
+        public static bool StartStation(string backend, string token)
+        {
+            NativeApi api = Api;
+            using (var b = new Utf8String(backend))
+            using (var t = new Utf8String(token ?? ""))
+            {
+                return api.StationStart(b.Pointer, t.Pointer);
+            }
+        }
+
+        public static void StopStation()
+        {
+            Api.StationStop();
+        }
+
+        public static bool SkipStation()
+        {
+            return Api.StationSkip();
+        }
+
+        public static void SetStationPaused(bool paused)
+        {
+            Api.StationSetPaused(paused);
+        }
+
+        public static void SetStationGain(float gain)
+        {
+            Api.StationSetGain(gain);
+        }
+
+        public static bool EnqueueStationTrack(string id, string url, string extension, string title, string artist)
+        {
+            NativeApi api = Api;
+            using (var i = new Utf8String(id ?? ""))
+            using (var u = new Utf8String(url ?? ""))
+            using (var e = new Utf8String(extension ?? ""))
+            using (var t = new Utf8String(title ?? ""))
+            using (var a = new Utf8String(artist ?? ""))
+            {
+                return api.StationUrlEnqueue(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer);
+            }
+        }
+
+        public static bool EnqueueStationTrackAt(string id, string url, string extension, string title, string artist, long startOffsetMs)
+        {
+            NativeApi api = Api;
+            using (var i = new Utf8String(id ?? ""))
+            using (var u = new Utf8String(url ?? ""))
+            using (var e = new Utf8String(extension ?? ""))
+            using (var t = new Utf8String(title ?? ""))
+            using (var a = new Utf8String(artist ?? ""))
+            {
+                return api.StationUrlEnqueueAt(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer, startOffsetMs < 0 ? 0 : startOffsetMs);
+            }
+        }
+
+        public static int GetUrlQueuePendingCount()
+        {
+            return Api.StationUrlPending();
+        }
+
+        public static unsafe int WriteStationPcm(float[] samples, int sampleCount)
+        {
+            if (samples == null || sampleCount <= 0) return 0;
+            if (sampleCount > samples.Length) sampleCount = samples.Length;
+            NativeApi api = Api;
+            fixed (float* ptr = samples)
+            {
+                return api.StationPcmWrite((IntPtr)ptr, sampleCount);
+            }
+        }
+
+        public static void SetStationStatus(string state, string title, string artist, string error)
+        {
+            NativeApi api = Api;
+            using (var s = new Utf8String(state ?? ""))
+            using (var t = new Utf8String(title ?? ""))
+            using (var a = new Utf8String(artist ?? ""))
+            using (var e = new Utf8String(error ?? ""))
+            {
+                api.StationSetStatus(s.Pointer, t.Pointer, a.Pointer, e.Pointer);
+            }
+        }
+
+        internal static string HttpRequest(
+            string method,
+            string url,
+            string headersJson,
+            string body,
+            string contentType,
+            int timeoutMs)
+        {
+            NativeApi api = Api;
+            using (var m = new Utf8String(method ?? ""))
+            using (var u = new Utf8String(url ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
+            using (var b = new Utf8String(body ?? ""))
+            using (var c = new Utf8String(contentType ?? ""))
+            {
+                return TakeString(api, api.HttpRequest(m.Pointer, u.Pointer, h.Pointer, b.Pointer, c.Pointer, timeoutMs));
+            }
+        }
+
+        internal static string WaitHttpCallback(int port, int timeoutMs)
+        {
+            NativeApi api = Api;
+            return TakeString(api, api.HttpWaitCallback(port, timeoutMs));
+        }
+
+        /// <summary>Starts background HTTP Range prefetch of a track URL prefix.</summary>
+        public static bool PrefetchUrl(string url, int maxBytes)
+        {
+            NativeApi api = Api;
+            using (var u = new Utf8String(url ?? ""))
+            {
+                return api.PrefetchUrl(u.Pointer, maxBytes);
+            }
+        }
+
+        internal static int WsOpen(string url, string headersJson)
+        {
+            NativeApi api = Api;
+            using (var u = new Utf8String(url ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
+            {
+                return api.WsOpen(u.Pointer, h.Pointer);
+            }
+        }
+
+        internal static bool WsSend(int handle, string text)
+        {
+            NativeApi api = Api;
+            using (var t = new Utf8String(text ?? ""))
+            {
+                return api.WsSend(handle, t.Pointer);
+            }
+        }
+
+        internal static void WsClose(int handle)
+        {
+            Api.WsClose(handle);
+        }
+
+        internal static string WsPoll(int handle, int timeoutMs)
+        {
+            NativeApi api = Api;
+            return TakeString(api, api.WsPoll(handle, timeoutMs));
         }
 
         private static string TakeString(NativeApi api, IntPtr pointer)

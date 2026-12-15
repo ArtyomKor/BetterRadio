@@ -634,7 +634,7 @@ pub(crate) fn start_capture_worker(
         if start.elapsed() > Duration::from_secs(30) {
             set_playback_info(
                 "error",
-                Some("WebView2 не запустился за 30 секунд".to_string()),
+                Some("WebView2 failed to start within 30 seconds".to_string()),
                 None,
             );
             if com_ok {

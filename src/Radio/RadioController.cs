@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using BetterRadio.Api;
 using HutongGames.PlayMaker;
 using MSCLoader;
 using UnityEngine;
@@ -6,9 +8,9 @@ using UnityEngine;
 namespace BetterRadio
 {
     /// <summary>
-    /// Runtime orchestrator: periodically scans car radios, picks the nearest
-    /// radio tuned to one of our bands, starts/stops the native station engine,
-    /// and mirrors playback status into the settings label.
+    /// Runtime orchestrator: periodically scans car radios, home stereos and
+    /// portable radios, resolves the selected registered station module,
+    /// starts/stops it and mirrors playback status into the settings label.
     /// </summary>
     public class RadioController : MonoBehaviour
     {
@@ -17,13 +19,13 @@ namespace BetterRadio
         private const float ScanIntervalSeconds = 5f;
         private const float InfoPollIntervalSeconds = 1f;
         private const float StartRetryDelaySeconds = 5f;
-        private const float SpotifyWebStartRetrySeconds = 5f;
-        // Небольшая задержка перед остановкой потока: при вращении ручек частота
-        // или громкость могут на миг выйти из диапазона/упасть, и без неё станция
-        // перезапускается с начала (обрывы и щелчки).
+        // Small delay before stopping the stream: while turning knobs the
+        // frequency or volume can briefly leave the valid range; without it
+        // the station restarts from the beginning (dropouts and clicks).
         private const float StopGraceSeconds = 1.2f;
 
-        private Authorization _auth = new Authorization();
+        private static RadioController _instance;
+
         private readonly List<RadioInstance> _radios = new List<RadioInstance>();
         private readonly List<BoomboxRadio> _boomboxes = new List<BoomboxRadio>();
         private readonly List<PortableRadio> _portables = new List<PortableRadio>();
@@ -31,7 +33,8 @@ namespace BetterRadio
 
         private float _nextScanTime = 0f;
         private RadioInstance _activeRadio;
-        private string _activeService = "";
+        private RadioStation _activeStation;
+        private string _activeStationId = "";
         private float _nextStartAttemptTime = 0f;
         private float _stationLostAt = -1f;
 
@@ -40,23 +43,99 @@ namespace BetterRadio
         private string _lastTitle = "";
         private string _lastErrorText = "";
         private string _lastUpdateError = "";
+        private string _lastAvailabilityError = "";
+        private int _fullscreenRefreshStage;
+        private float _fullscreenRefreshTime;
+        private bool _fullscreenRefreshOriginal;
+        private float _lastFullscreenRefresh = -10f;
+        private bool _stationsWarmedUp;
+        private float _nextWarmupCheck;
+        private bool _webviewFullscreenRefreshed;
+        private readonly Dictionary<string, string> _tickErrors = new Dictionary<string, string>();
+
+        public static string ActiveStationId
+        {
+            get
+            {
+                RadioController instance = _instance;
+                return instance != null ? instance._activeStationId : "";
+            }
+        }
 
         public static void SkipCurrentTrack()
         {
             try
             {
-                if (!RustBridge.SkipCurrentTrack())
-                    ModConsole.Print("[BetterRadio] Сейчас ничего не играет.");
+                RadioController instance = _instance;
+                RadioStation station = instance != null ? instance._activeStation : null;
+                bool skipped = false;
+                if (station != null)
+                {
+                    try
+                    {
+                        skipped = station.Skip();
+                    }
+                    catch (Exception ex)
+                    {
+                        ModConsole.Error("[BetterRadio] " + Localization.Format("skip_error", ex.Message));
+                        return;
+                    }
+                }
+                else
+                {
+                    skipped = RustBridge.SkipCurrentTrack();
+                }
+                if (!skipped)
+                    ModConsole.Print("[BetterRadio] " + Localization.Get("nothing_playing"));
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-                ModConsole.Error("[BetterRadio] Ошибка пропуска трека: " + ex.Message);
+                ModConsole.Error("[BetterRadio] " + Localization.Format("skip_error", ex.Message));
             }
+        }
+
+        void Awake()
+        {
+            _instance = this;
         }
 
         void Start()
         {
-            _auth.LoadTokensFromDisk();
+            try
+            {
+                bool webPreloaded = SpotifyStation.HasSavedWebLogin() || RustBridge.IsSpotifyWebCheckDone();
+                if (webPreloaded)
+                {
+                    _webviewFullscreenRefreshed = true;
+                    RequestFullscreenRefresh(0.8f);
+                }
+            }
+            catch { }
+        }
+
+        public void RequestFullscreenRefresh(float delaySeconds)
+        {
+            if (_fullscreenRefreshStage != 0) return;
+            if (Time.time < _lastFullscreenRefresh + 3f) return;
+            _fullscreenRefreshStage = 1;
+            _fullscreenRefreshTime = Time.time + Mathf.Max(0f, delaySeconds);
+        }
+
+        private void UpdateFullscreenRefresh()
+        {
+            if (_fullscreenRefreshStage == 0) return;
+            if (Time.time < _fullscreenRefreshTime) return;
+            if (_fullscreenRefreshStage == 1)
+            {
+                _fullscreenRefreshOriginal = Screen.fullScreen;
+                try { Screen.fullScreen = !_fullscreenRefreshOriginal; } catch { }
+                _fullscreenRefreshStage = 2;
+                _fullscreenRefreshTime = Time.time + 0.25f;
+                return;
+            }
+            try { Screen.fullScreen = _fullscreenRefreshOriginal; } catch { }
+            _fullscreenRefreshStage = 0;
+            _lastFullscreenRefresh = Time.time;
         }
 
         void Update()
@@ -65,6 +144,7 @@ namespace BetterRadio
             {
                 if (SkipKeybind != null && SkipKeybind.GetKeybindDown())
                     SkipCurrentTrack();
+                UpdateFullscreenRefresh();
 
                 if (Time.time > _nextScanTime)
                 {
@@ -77,17 +157,19 @@ namespace BetterRadio
                     _nativeOutput.Refresh();
                 }
 
+                TryWarmUpStations();
                 UpdateActiveStream();
+                TickStations();
                 PollPlaybackInfo();
                 _lastUpdateError = "";
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
                 string msg = ex.GetType().Name + ": " + ex.Message;
                 if (msg != _lastUpdateError)
                 {
                     _lastUpdateError = msg;
-                    ModConsole.Error("[BetterRadio] Ошибка в Update: " + msg);
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("update_error", msg));
                 }
             }
         }
@@ -101,6 +183,66 @@ namespace BetterRadio
                 _nativeOutput.Enforce();
             }
             catch { }
+        }
+
+        /// <summary>
+        /// Once the gameplay world is loaded (gameplay radio objects appear),
+        /// let station modules prefetch the beginnings of their first tracks.
+        /// </summary>
+        private void TryWarmUpStations()
+        {
+            if (_stationsWarmedUp || Time.time < _nextWarmupCheck) return;
+            _nextWarmupCheck = Time.time + 1f;
+            if (_radios.Count == 0 && _boomboxes.Count == 0 && _portables.Count == 0) return;
+            _stationsWarmedUp = true;
+
+            List<RadioStation> stations = StationRegistry.GetAll();
+            for (int i = 0; i < stations.Count; i++)
+            {
+                RadioStation station = stations[i];
+                if (station == null) continue;
+                try
+                {
+                    station.WarmUp();
+                }
+                catch (Exception ex)
+                {
+                    string id = "";
+                    StationDescriptor descriptor = GetDescriptor(station);
+                    if (descriptor != null) id = descriptor.Id;
+                    ModConsole.Error("[BetterRadio] " + Localization.Format(
+                        "station_warmup_error", id, ex.GetType().Name + ": " + ex.Message));
+                }
+            }
+        }
+
+        private void TickStations()
+        {
+            List<RadioStation> stations = StationRegistry.GetAll();
+            for (int i = 0; i < stations.Count; i++)
+            {
+                RadioStation station = stations[i];
+                if (station == null) continue;
+                StationDescriptor descriptor = GetDescriptor(station);
+                string id = descriptor != null && !string.IsNullOrEmpty(descriptor.Id)
+                    ? descriptor.Id
+                    : station.GetType().Name;
+                try
+                {
+                    station.Tick();
+                    if (_tickErrors.ContainsKey(id)) _tickErrors.Remove(id);
+                }
+                catch (Exception ex)
+                {
+                    string msg = station.GetType().Name + ": " + ex.Message;
+                    string previous;
+                    if (!_tickErrors.TryGetValue(id, out previous) || previous != msg)
+                    {
+                        _tickErrors[id] = msg;
+                        ModConsole.Error("[BetterRadio] " + Localization.Format("station_tick_error", id, msg));
+                    }
+                }
+            }
         }
 
         private void ScanBoomboxes()
@@ -135,6 +277,9 @@ namespace BetterRadio
         private void UpdateBoomboxes()
         {
             Transform channels = _nativeOutput.ChannelsTransform;
+            IList<RadioStation> cycle = _boomboxes.Count > 0
+                ? StationRegistry.GetChannelStations(true)
+                : new RadioStation[0];
             for (int i = _boomboxes.Count - 1; i >= 0; i--)
             {
                 BoomboxRadio boombox = _boomboxes[i];
@@ -143,11 +288,14 @@ namespace BetterRadio
                     _boomboxes.RemoveAt(i);
                     continue;
                 }
-                boombox.Tick(channels);
-                if (!string.IsNullOrEmpty(boombox.SelectedService))
+                boombox.Tick(channels, cycle);
+                if (ReferenceEquals(boombox.Instance, _activeRadio) &&
+                    !string.IsNullOrEmpty(boombox.SelectedStationId))
                 {
                     float volume = boombox.SettingsVolume;
                     if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
+                    float bass = boombox.SettingsBass;
+                    if (bass >= 0f) _nativeOutput.SetBassCutoff(bass);
                 }
             }
         }
@@ -185,6 +333,9 @@ namespace BetterRadio
         private void UpdatePortables()
         {
             Transform channels = _nativeOutput.ChannelsTransform;
+            IList<RadioStation> cycle = _portables.Count > 0
+                ? StationRegistry.GetChannelStations(false)
+                : new RadioStation[0];
             for (int i = _portables.Count - 1; i >= 0; i--)
             {
                 PortableRadio portable = _portables[i];
@@ -193,8 +344,9 @@ namespace BetterRadio
                     _portables.RemoveAt(i);
                     continue;
                 }
-                portable.Tick(channels);
-                if (!string.IsNullOrEmpty(portable.SelectedService))
+                portable.Tick(channels, cycle);
+                if (ReferenceEquals(portable.Instance, _activeRadio) &&
+                    !string.IsNullOrEmpty(portable.SelectedStationId))
                 {
                     float volume = portable.SettingsVolume;
                     if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
@@ -204,28 +356,78 @@ namespace BetterRadio
 
         void OnDestroy()
         {
-            try { _nativeOutput.EndStream(); } catch { }
-            // Останавливаем native-ядро, чтобы оно вернуло громкость WebView2.
+            if (_instance == this) _instance = null;
+            try { StopActiveStream(); } catch { }
+            // Stop the native core so it restores the WebView2 mixer volume.
             try { RustBridge.StopPlayback(); } catch { }
         }
 
-        private bool HasStationAuth(string service)
+        private static StationDescriptor GetDescriptor(RadioStation station)
         {
-            if (service == RadioBands.ServiceSpotify)
-            {
-                // Plan Z: Spotify работает через официальный веб-плеер в WebView2;
-                // доступ есть, когда пользователь вошёл в него (сохранённые cookies).
-                try { return RustBridge.IsSpotifyWebLoggedIn(); }
-                catch { return false; }
-            }
-            if (service != RadioBands.ServiceYandex) return false;
-            var t = _auth.GetToken(service);
-            if (t == null || string.IsNullOrEmpty(t.AccessToken)) return false;
-            if (_auth.HasValidToken(service)) return true;
-            return !string.IsNullOrEmpty(t.RefreshToken);
+            if (station == null) return null;
+            try { return station.Descriptor; }
+            catch { return null; }
         }
 
-        private float _nextSpotifyWebStartTime = 0f;
+        private StationAvailability GetStationAvailability(RadioStation station)
+        {
+            StationDescriptor descriptor = GetDescriptor(station);
+            string id = descriptor != null ? descriptor.Id : "";
+            try
+            {
+                StationAvailability availability = station.GetAvailability();
+                _lastAvailabilityError = "";
+                if (availability == StationAvailability.Available || availability == StationAvailability.Pending)
+                    return availability;
+                return StationAvailability.Unavailable;
+            }
+            catch (Exception ex)
+            {
+                string msg = station.GetType().Name + ": " + ex.Message;
+                if (msg != _lastAvailabilityError)
+                {
+                    _lastAvailabilityError = msg;
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("station_availability_error", id, msg));
+                }
+                return StationAvailability.Unavailable;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the station selected in a home stereo / portable radio cycle.
+        /// Unavailable stations are skipped; if nothing remains the radio returns
+        /// to the vanilla station cycle. Pending stations stay selected.
+        /// </summary>
+        private RadioStation ResolveSelectedStation(IChannelCycleRadio radio, out StationAvailability availability)
+        {
+            availability = StationAvailability.Unavailable;
+            for (int guard = 0; guard < 256; guard++)
+            {
+                string id = radio.SelectedStationId;
+                if (string.IsNullOrEmpty(id)) return null;
+                RadioStation station = StationRegistry.FindById(id);
+                StationDescriptor descriptor = GetDescriptor(station);
+                if (station == null || descriptor == null)
+                {
+                    radio.CancelCustomToStandard();
+                    return null;
+                }
+                StationAvailability state = GetStationAvailability(station);
+                if (state == StationAvailability.Unavailable)
+                {
+                    if (!radio.SkipCustomStation())
+                    {
+                        radio.CancelCustomToStandard();
+                        return null;
+                    }
+                    continue;
+                }
+                availability = state;
+                return station;
+            }
+            radio.CancelCustomToStandard();
+            return null;
+        }
 
         private static float CameraDistanceSqr(RadioInstance radio)
         {
@@ -238,9 +440,12 @@ namespace BetterRadio
         {
             if (_activeRadio != null && _activeRadio.Root == null)
                 StopActiveStream();
+            if (_activeStation != null && !ReferenceEquals(StationRegistry.FindById(_activeStationId), _activeStation))
+                StopActiveStream();
 
             RadioInstance best = null;
-            string bestService = "";
+            RadioStation bestStation = null;
+            string bestStationId = "";
             float bestDist = float.MaxValue;
 
             Transform channels = _nativeOutput.ChannelsTransform;
@@ -249,9 +454,9 @@ namespace BetterRadio
                 if (radio == null || radio.TunerFsm == null || radio.Root == null) continue;
                 if (!radio.Root.gameObject.activeInHierarchy) continue;
                 if (!radio.IsPoweredOn()) continue;
-                // Игра использует один общий узел RADIO/RadioChannels и переносит его
-                // к динамику активного приёмника; выключенная/чужая магнитола не должна
-                // перехватывать его и играть Яндекс на штатных станциях.
+                // The game uses one shared RADIO/RadioChannels node and moves it
+                // to the active radio's speaker; a powered-off/other radio must
+                // not hijack it and play our station on vanilla channels.
                 if (channels != null && !BoomboxRadio.IsUnder(channels, radio.Root)) continue;
 
                 float tune = radio.ReadTune();
@@ -264,66 +469,53 @@ namespace BetterRadio
                 if (volume <= 0.01f) continue;
 
                 float freq = RadioBands.TuneToFrequency(tune);
-                string service = RadioBands.GetServiceForFrequency(freq);
-                if (string.IsNullOrEmpty(service)) continue;
+                RadioStation station = StationRegistry.FindCarStation(freq);
+                StationDescriptor descriptor = GetDescriptor(station);
+                if (station == null || descriptor == null) continue;
 
-                // Нет токена/входа на станцию — не трогаем штатный звук игры (помехи остаются)
-                if (!HasStationAuth(service))
-                {
-                    if (service == RadioBands.ServiceSpotify && Time.time >= _nextSpotifyWebStartTime)
-                    {
-                        _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
-                        try { RustBridge.EnsureSpotifyWeb(); } catch { }
-                    }
-                    continue;
-                }
+                // No login/availability: leave the vanilla static/interference alone.
+                if (GetStationAvailability(station) != StationAvailability.Available) continue;
 
                 float dist = CameraDistanceSqr(radio);
                 if (best == null || dist < bestDist)
                 {
                     best = radio;
-                    bestService = service;
+                    bestStation = station;
+                    bestStationId = descriptor.Id;
                     bestDist = dist;
                 }
             }
 
-            // Домашний стерео/бумбокс: отдельные станции YANDEX и SPOTIFY.
+            // Home stereo / boombox: all stations registered for home stereo cycle.
             BoomboxRadio activeBoombox = null;
             for (int i = 0; i < _boomboxes.Count; i++)
             {
                 BoomboxRadio boombox = _boomboxes[i];
-                if (boombox == null || string.IsNullOrEmpty(boombox.SelectedService)) continue;
+                if (boombox == null || string.IsNullOrEmpty(boombox.SelectedStationId)) continue;
                 if (channels != null && !BoomboxRadio.IsUnder(channels, boombox.Root)) continue;
                 activeBoombox = boombox;
                 break;
             }
             if (activeBoombox != null)
             {
-                string service = activeBoombox.SelectedService;
-                if (service == RadioBands.ServiceSpotify && !HasStationAuth(service) && Time.time >= _nextSpotifyWebStartTime)
-                {
-                    _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
-                    try { RustBridge.EnsureSpotifyWeb(); } catch { }
-                }
-                if (HasStationAuth(service))
+                StationAvailability availability;
+                RadioStation station = ResolveSelectedStation(activeBoombox, out availability);
+                StationDescriptor descriptor = GetDescriptor(station);
+                if (station != null && descriptor != null && availability == StationAvailability.Available)
                 {
                     best = activeBoombox.Instance;
-                    bestService = service;
+                    bestStation = station;
+                    bestStationId = descriptor.Id;
                     bestDist = 0f;
-                }
-                else
-                {
-                    // Нет авторизации — возвращаем штатный канал, чтобы не держать LCD/звук в подмене.
-                    activeBoombox.CancelCustomToStandard();
                 }
             }
 
-            // Портативное радио: отдельные станции YANDEX и SPOTIFY.
+            // Portable radio: all stations registered for portable cycle.
             PortableRadio activePortable = null;
             for (int i = 0; i < _portables.Count; i++)
             {
                 PortableRadio portable = _portables[i];
-                if (portable == null || string.IsNullOrEmpty(portable.SelectedService)) continue;
+                if (portable == null || string.IsNullOrEmpty(portable.SelectedStationId)) continue;
                 if (!portable.IsPoweredOn) continue;
                 if (channels != null && !BoomboxRadio.IsUnder(channels, portable.Root)) continue;
                 activePortable = portable;
@@ -331,21 +523,15 @@ namespace BetterRadio
             }
             if (activePortable != null)
             {
-                string service = activePortable.SelectedService;
-                if (service == RadioBands.ServiceSpotify && !HasStationAuth(service) && Time.time >= _nextSpotifyWebStartTime)
-                {
-                    _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
-                    try { RustBridge.EnsureSpotifyWeb(); } catch { }
-                }
-                if (HasStationAuth(service))
+                StationAvailability availability;
+                RadioStation station = ResolveSelectedStation(activePortable, out availability);
+                StationDescriptor descriptor = GetDescriptor(station);
+                if (station != null && descriptor != null && availability == StationAvailability.Available)
                 {
                     best = activePortable.Instance;
-                    bestService = service;
+                    bestStation = station;
+                    bestStationId = descriptor.Id;
                     bestDist = 0f;
-                }
-                else
-                {
-                    activePortable.CancelCustomToStandard();
                 }
             }
 
@@ -375,10 +561,12 @@ namespace BetterRadio
             }
             _stationLostAt = -1f;
 
-            if (_activeRadio == best && _activeService == bestService)
+            if (_activeRadio == best
+                && _activeStationId == bestStationId
+                && ReferenceEquals(_activeStation, bestStation))
             {
-                // Пока станция выбрана — держим поток выведенным через штатный тракт.
-                // Ошибки/буферизация не должны пересоздавать клип и сбрасывать позицию.
+                // While the station stays selected keep routing audio through the
+                // native path; errors/buffering must not recreate the clip.
                 if (!_nativeOutput.IsStreaming) _nativeOutput.BeginStream();
                 return;
             }
@@ -387,10 +575,11 @@ namespace BetterRadio
 
             StopActiveStream();
 
-            if (StartStream(best, bestService))
+            if (StartStream(best, bestStation))
             {
                 _activeRadio = best;
-                _activeService = bestService;
+                _activeStation = bestStation;
+                _activeStationId = bestStationId;
                 _nativeOutput.BeginStream();
             }
             else
@@ -399,73 +588,55 @@ namespace BetterRadio
             }
         }
 
-        private bool StartStream(RadioInstance radio, string service)
+        private bool StartStream(RadioInstance radio, RadioStation station)
         {
-            if (service != RadioBands.ServiceYandex && service != RadioBands.ServiceSpotify)
+            StationDescriptor descriptor = GetDescriptor(station);
+            if (station == null || descriptor == null || string.IsNullOrEmpty(descriptor.Id))
                 return false;
+            string id = descriptor.Id;
 
-            bool rustStarted = false;
-
-            if (service == RadioBands.ServiceYandex)
+            StationContext context = new StationContext(id);
+            bool started = false;
+            string failure = null;
+            try
             {
-                if (!_auth.HasValidToken(service))
-                    _auth.LoadTokensFromDisk();
-
-                if (!_auth.HasValidToken(service))
-                {
-                    string err;
-                    if (!_auth.RefreshTokenIfNeeded(service, out err))
-                    {
-                        ModConsole.Error($"[BetterRadio] Нет валидного токена {service}: {err}");
-                        return false;
-                    }
-                }
-
-                var token = _auth.GetToken(service);
-                if (token == null || string.IsNullOrEmpty(token.AccessToken))
-                {
-                    ModConsole.Error($"[BetterRadio] Нет токена {service}.");
-                    return false;
-                }
-
-                try { rustStarted = RustBridge.StartYandexStation(token.AccessToken); }
-                catch (System.Exception ex)
-                {
-                    ModConsole.Error($"[BetterRadio] Ошибка запуска ядра: {ex.GetType().Name}: {ex.Message}");
-                    return false;
-                }
+                station.BindContext(context);
+                started = station.Start(context);
             }
-            else
+            catch (Exception ex)
             {
-                // Plan Z: Spotify через официальный веб-плеер (WebView2)
-                if (!HasStationAuth(service))
-                {
-                    ModConsole.Print("[BetterRadio] Spotify: войдите в веб-плеер (кнопка в настройках).");
-                    return false;
-                }
-                try { rustStarted = RustBridge.StartSpotifyStation(); }
-                catch (System.Exception ex)
-                {
-                    ModConsole.Error($"[BetterRadio] Ошибка запуска Spotify: {ex.GetType().Name}: {ex.Message}");
-                    return false;
-                }
+                failure = ex.GetType().Name + ": " + ex.Message;
+                started = false;
             }
 
-            if (!rustStarted)
+            if (!started)
             {
-                ModConsole.Error($"[BetterRadio] Не удалось запустить поток {service}.");
+                if (failure != null)
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("station_start_failed", id) + " " + failure);
+                else
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("station_start_failed", id));
+                try { station.Stop(); } catch { }
+                try { station.UnbindContext(); } catch { }
+                try { RustBridge.StopPlayback(); } catch { }
                 return false;
             }
 
-            radio.CurrentService = service;
+            radio.CurrentService = id;
+            if (id == RadioBands.ServiceSpotify && !_webviewFullscreenRefreshed)
+            {
+                // Refresh the fullscreen state only once after WebView2 has been
+                // opened; toggling it on every Spotify start makes the game jerk.
+                _webviewFullscreenRefreshed = true;
+                RequestFullscreenRefresh(0.8f);
+            }
             NowPlayingUi.CurrentTitle = "";
             NowPlayingUi.CurrentArtist = "";
-            NowPlayingUi.CurrentStatus = service == RadioBands.ServiceSpotify ? "connecting" : "buffering";
+            NowPlayingUi.CurrentStatus = "buffering";
             _lastInfoState = "";
             _lastTitle = "";
             _lastErrorText = "";
             _nextInfoPollTime = 0f;
-            NowPlayingUi.SetLabel("Сейчас играет: загрузка...");
+            NowPlayingUi.SetLabel(Localization.Get("now_playing_loading"));
 
             return true;
         }
@@ -477,10 +648,25 @@ namespace BetterRadio
             if (_activeRadio != null)
                 _activeRadio.CurrentService = "";
 
+            RadioStation station = _activeStation;
+            if (station != null)
+            {
+                try
+                {
+                    station.Stop();
+                }
+                catch (Exception ex)
+                {
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("station_stop_error", _activeStationId, ex.Message));
+                }
+                try { station.UnbindContext(); } catch { }
+            }
+
             try { RustBridge.StopPlayback(); } catch { }
 
             _activeRadio = null;
-            _activeService = "";
+            _activeStation = null;
+            _activeStationId = "";
             _stationLostAt = -1f;
             _lastInfoState = "";
             _lastTitle = "";
@@ -509,13 +695,13 @@ namespace BetterRadio
 
             if (state == "error")
             {
-                string errText = err ?? "неизвестно";
+                string errText = string.IsNullOrEmpty(err) ? Localization.Get("unknown_error") : err;
                 if (!string.IsNullOrEmpty(err) && _lastErrorText != errText)
                 {
-                    ModConsole.Error($"[BetterRadio] Ошибка потока: {err}");
+                    ModConsole.Error("[BetterRadio] " + Localization.Format("stream_error", errText));
                     _lastErrorText = errText;
                 }
-                NowPlayingUi.SetLabel("Ошибка потока: " + errText);
+                NowPlayingUi.SetLabel(Localization.Format("stream_error", errText));
                 _lastInfoState = "error:" + errText;
             }
             else
@@ -524,15 +710,15 @@ namespace BetterRadio
                 {
                     if (state == "playing" && !string.IsNullOrEmpty(title))
                     {
-                        NowPlayingUi.SetLabel($"Сейчас играет: {artist} — {title}");
+                        NowPlayingUi.SetLabel(Localization.Format("now_playing_record", artist, title));
                     }
                     else if (state == "buffering")
                     {
-                        NowPlayingUi.SetLabel("Сейчас играет: загрузка...");
+                        NowPlayingUi.SetLabel(Localization.Get("now_playing_loading"));
                     }
                     else if (state == "connecting")
                     {
-                        NowPlayingUi.SetLabel("Сейчас играет: подключение...");
+                        NowPlayingUi.SetLabel(Localization.Get("now_playing_connecting"));
                     }
                 }
                 _lastInfoState = state;

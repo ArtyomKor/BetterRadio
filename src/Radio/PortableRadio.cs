@@ -1,40 +1,48 @@
+using System.Collections.Generic;
+using BetterRadio.Api;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
 namespace BetterRadio
 {
     /// <summary>
-    /// Портативное радио (предмет radio(itemx) и его мировые копии radio(Clone)):
-    /// две штатные станции (RADIO 1 / FOLKRADIO) переключаются кнопкой/ручкой
-    /// Channel через FSM Power (переменная Channel: 0/1). Мод добавляет в конец
-    /// цикла отдельные станции YANDEX и SPOTIFY: когда игра переключает
-    /// последний штатный канал (1) на первый (0), включается наша станция;
-    /// следующие нажатия переключают YANDEX -> SPOTIFY -> штатный RADIO 1.
+    /// Portable radio (radio(itemx) item and world radio(Clone) copies): its two
+    /// vanilla channels (RADIO 1 / FOLKRADIO) are switched through the Power FSM
+    /// "Channel" variable (0/1). The mod inserts all registered portable-radio
+    /// stations between FOLKRADIO and RADIO 1, handling channel clicks itself
+    /// while the vanilla channel FSM is paused.
     /// </summary>
-    public class PortableRadio
+    public class PortableRadio : IChannelCycleRadio
     {
         public PlayMakerFSM PowerFsm;
         public PlayMakerFSM SettingsFsm;
         public Transform Root;
         public RadioInstance Instance;
 
+        private PlayMakerFSM _channelFsm;
+        private Transform _channelButton;
         private int _lastChannel = -1;
         private bool _customActive;
-        private int _customIndex; // 0 = нет, 1 = Yandex, 2 = Spotify
+        private int _customIndex;
         private PlayMakerFSM _pausedChannelsFsm;
+        private IList<RadioStation> _cycleStations = new RadioStation[0];
 
-        public string SelectedService
+        public string SelectedStationId
         {
             get
             {
-                if (!_customActive) return "";
-                if (_customIndex == 1) return RadioBands.ServiceYandex;
-                if (_customIndex == 2) return RadioBands.ServiceSpotify;
-                return "";
+                if (!_customActive || _cycleStations == null
+                    || _customIndex < 0 || _customIndex >= _cycleStations.Count)
+                    return "";
+                try
+                {
+                    RadioStation station = _cycleStations[_customIndex];
+                    return station != null && station.Descriptor != null ? station.Descriptor.Id : "";
+                }
+                catch { return ""; }
             }
         }
 
-        /// <summary>Громкость ручки радио (0..1), -1 если не найдена.</summary>
         public float SettingsVolume
         {
             get
@@ -90,8 +98,12 @@ namespace BetterRadio
             }
             if (root.Find("SoundSpeaker") == null) return null;
 
+            Transform channelButton = root.Find("Channel");
+            if (channelButton == null) channelButton = root.Find("Play");
+
             PlayMakerFSM settings = null;
             PlayMakerFSM volumeKnob = null;
+            PlayMakerFSM channelFsm = null;
             PlayMakerFSM[] fsms = root.GetComponentsInChildren<PlayMakerFSM>(true);
             if (fsms != null)
             {
@@ -99,14 +111,21 @@ namespace BetterRadio
                 {
                     PlayMakerFSM fsm = fsms[i];
                     if (fsm == null) continue;
-                    if (fsm.FsmName == "Settings" && fsm.FsmVariables.GetFsmFloat("Volume") != null)
+                    if (settings == null && fsm.FsmName == "Settings"
+                        && fsm.FsmVariables.GetFsmFloat("Volume") != null)
                     {
                         settings = fsm;
-                        break;
                     }
                     if (volumeKnob == null && fsm.gameObject != null && fsm.gameObject.name == "Volume"
                         && fsm.FsmVariables.GetFsmFloat("Volume") != null)
+                    {
                         volumeKnob = fsm;
+                    }
+                    if (channelFsm == null && channelButton != null
+                        && fsm.gameObject == channelButton.gameObject && fsm.FsmName == "Knob")
+                    {
+                        channelFsm = fsm;
+                    }
                 }
             }
             if (settings == null) settings = volumeKnob;
@@ -116,6 +135,8 @@ namespace BetterRadio
                 PowerFsm = powerFsm,
                 SettingsFsm = settings,
                 Root = root,
+                _channelButton = channelButton,
+                _channelFsm = channelFsm,
                 Instance = new RadioInstance
                 {
                     Root = root,
@@ -124,12 +145,15 @@ namespace BetterRadio
             };
         }
 
-        public void Tick(Transform radioChannels)
+        public void Tick(Transform radioChannels, IList<RadioStation> cycleStations)
         {
+            _cycleStations = cycleStations ?? new RadioStation[0];
             if (PowerFsm == null || Root == null) return;
-            // Возобновляем штатный FSM только после того, как поток остановлен
-            // и NativeRadioOutput вернул исходные AudioSource.
-            if (!_customActive && _pausedChannelsFsm != null) ResumeChannels();
+            if (!_customActive)
+            {
+                if (_pausedChannelsFsm != null) ResumeChannels();
+                if (_channelFsm != null && !_channelFsm.enabled) _channelFsm.enabled = true;
+            }
             if (!Root.gameObject.activeInHierarchy)
             {
                 if (_customActive) CancelCustom();
@@ -152,24 +176,21 @@ namespace BetterRadio
                 return;
             }
 
-            if (_lastChannel < 0)
-            {
-                _lastChannel = channel;
-                return;
-            }
-
-            // Игра может заново включить FSM RadioChannels при переключении
-            // канала (EnableFSM в FSM Power) — держим его выключенным всё время,
-            // пока играет наша станция.
             if (_customActive)
             {
-                EnsureChannelsPaused(radioChannels);
-                if (channel != _lastChannel)
+                if (_cycleStations.Count == 0 || _customIndex < 0 || _customIndex >= _cycleStations.Count)
                 {
-                    _lastChannel = channel;
-                    if (_customIndex == 1)
+                    _customActive = false;
+                    _customIndex = 0;
+                    return;
+                }
+                EnsureChannelsPaused(radioChannels);
+                if (_channelFsm != null && _channelFsm.enabled) _channelFsm.enabled = false;
+                if (ClickedChannelButton())
+                {
+                    if (_customIndex + 1 < _cycleStations.Count)
                     {
-                        _customIndex = 2;
+                        _customIndex++;
                     }
                     else
                     {
@@ -180,18 +201,34 @@ namespace BetterRadio
                 return;
             }
 
+            if (_lastChannel < 0)
+            {
+                _lastChannel = channel;
+                return;
+            }
             if (channel == _lastChannel) return;
 
             int previous = _lastChannel;
             _lastChannel = channel;
 
-            // Штатный цикл замкнулся (FOLKRADIO -> RADIO 1): вставляем YANDEX.
-            if (previous == 1 && channel == 0)
+            if (previous == 1 && channel == 0 && _cycleStations.Count > 0)
             {
                 _customActive = true;
-                _customIndex = 1;
+                _customIndex = 0;
                 PauseChannels(radioChannels);
+                if (_channelFsm != null && _channelFsm.enabled) _channelFsm.enabled = false;
             }
+        }
+
+        public bool SkipCustomStation()
+        {
+            if (!_customActive) return false;
+            if (_cycleStations != null && _customIndex + 1 < _cycleStations.Count)
+            {
+                _customIndex++;
+                return true;
+            }
+            return false;
         }
 
         public void CancelCustomToStandard()
@@ -210,9 +247,6 @@ namespace BetterRadio
             if (radioChannels == null) return;
             PlayMakerFSM rc = radioChannels.GetComponent<PlayMakerFSM>();
             if (rc == null) return;
-            // На портативном радио FSM RadioChannels, как и на домашнем стерео,
-            // в активном состоянии вызывает лавину PCM-callback (ускорение).
-            // Громкость применяем к Static сами из Settings.Volume.
             rc.enabled = false;
             _pausedChannelsFsm = rc;
         }
@@ -236,6 +270,26 @@ namespace BetterRadio
             if (rc == null) return;
             rc.enabled = true;
             try { rc.SendEvent("FETCH"); } catch { }
+        }
+
+        private bool ClickedChannelButton()
+        {
+            if (_channelButton == null) return false;
+            if (!Input.GetMouseButtonDown(0)) return false;
+            Camera camera = Camera.main;
+            if (camera == null) return false;
+            Ray ray = camera.ScreenPointToRay(Input.mousePosition);
+            RaycastHit hit;
+            if (!Physics.Raycast(ray, out hit, 100f)) return false;
+            Collider collider = hit.collider;
+            if (collider == null) return false;
+            Transform t = collider.transform;
+            while (t != null)
+            {
+                if (t == _channelButton) return true;
+                t = t.parent;
+            }
+            return false;
         }
     }
 }

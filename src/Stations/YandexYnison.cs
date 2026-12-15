@@ -167,7 +167,7 @@ namespace BetterRadio
         private const string StatePath = "/ynison_state.YnisonStateService/PutYnisonState";
         private const string Origin = "https://music.yandex.ru";
         private const string AppName = "BetterRadio";
-        private const string AppVersion = "2.0.1";
+        private const string AppVersion = "2.0.2";
         private const long HeartbeatMs = 3000;
 
         private readonly object _sync = new object();

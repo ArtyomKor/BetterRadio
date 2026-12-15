@@ -12,7 +12,7 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "2.0.1";
+        public override string Version => "2.0.2";
         public override string Description
         {
             get

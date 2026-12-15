@@ -294,9 +294,9 @@ namespace BetterRadio
                 {
                     float volume = boombox.SettingsVolume;
                     if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
-                    // Vanilla boombox stations are audible roughly twice as far
-                    // as the shared car-radio source; match that 3D range.
-                    _nativeOutput.SetSpatialScale(2f);
+                    // Vanilla boombox stations are audible roughly 2.5x farther
+                    // than the shared car-radio source; match that 3D range.
+                    _nativeOutput.SetSpatialScale(2.5f);
                     float bass = boombox.SettingsBass;
                     if (bass >= 0f) _nativeOutput.SetBassCutoff(bass);
                 }

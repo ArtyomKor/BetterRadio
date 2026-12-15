@@ -662,6 +662,12 @@ pub extern "C" fn spotify_web_check_done() -> bool {
     WEB_CHECK_DONE.load(Ordering::SeqCst)
 }
 
+/// Returns true while the Spotify login window is currently shown.
+#[unsafe(no_mangle)]
+pub extern "C" fn spotify_web_visible() -> bool {
+    catch_unwind(AssertUnwindSafe(|| WEB_VISIBLE.load(Ordering::SeqCst))).unwrap_or(false)
+}
+
 pub(crate) fn web_process_id() -> u32 {
     WEB_PID.load(Ordering::SeqCst)
 }

@@ -76,6 +76,12 @@ namespace BetterRadio
             return Api.SpotifyWebCheckDone();
         }
 
+        /// <summary>True while the Spotify login window is currently visible.</summary>
+        public static bool IsSpotifyWebVisible()
+        {
+            return Api.SpotifyWebVisible();
+        }
+
         /// <summary>Starts the hidden WebView2 environment if it is not running yet.</summary>
         public static bool EnsureSpotifyWeb()
         {

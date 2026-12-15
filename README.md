@@ -129,8 +129,8 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 5. Push a version tag:
 
    ```powershell
-   git tag v2.0.0
-   git push origin v2.0.0
+   git tag v2.0.1
+   git push origin v2.0.1
    ```
 
    Before the first release (or after changing `Dockerfile`/`docker/**`/`native/Cargo.*`), run/verify the **Build container image** workflow: it bakes the game DLLs into the content-tagged GHCR image. Then `build.yml` pulls that exact image, creates a container, copies the repository sources into `/work`, compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the baked game DLLs, copies `BetterRadio.dll` out, uploads the artifact, and attaches it to the GitHub Release for the tag. A tag build fails if the content-tagged image or the Yandex credentials are missing.
@@ -145,7 +145,7 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 
 ## Self-update (MSCLoader built-in)
 
-BetterRadio uses MSCLoader's built-in self-update mechanism (MSCLoader 1.3+); it needs no custom updater code inside the mod. `Mod.Version` in `src/BetterRadio.cs` and `AssemblyVersion`/`AssemblyFileVersion` in `src/Properties/AssemblyInfo.cs` must be valid dot-separated versions and match the release tag (currently `2.0.0`); `build.yml` checks this for `v*` tags.
+BetterRadio uses MSCLoader's built-in self-update mechanism (MSCLoader 1.3+).
 
 One-time setup (mod author, requires Steam):
 1. Log in at <http://my-summer-car.ovh/manage/> via Steam and paste the auth command shown there into the MSCLoader console (`~` in the main menu).

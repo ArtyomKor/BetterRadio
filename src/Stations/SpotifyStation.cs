@@ -29,6 +29,8 @@ namespace BetterRadio
         private string _premiumTokenChecked = "";
         private string _premiumError = "";
         private DateTime _premiumNextCheckUtc = DateTime.MinValue;
+        private bool _webLoginFullscreenSaved;
+        private bool _webLoginWasFullscreen;
         internal event Action<string> StatusChanged;
 
         public SpotifyStation(Authorization auth, SpotifyPremiumAuth premiumAuth)
@@ -315,8 +317,49 @@ namespace BetterRadio
             if (Context != null) Context.Audio.Stop();
         }
 
+        internal bool ToggleWebLoginWindow()
+        {
+            bool visible = false;
+            try { visible = RustBridge.IsSpotifyWebVisible(); } catch { }
+            if (!visible && Screen.fullScreen)
+            {
+                _webLoginWasFullscreen = true;
+                _webLoginFullscreenSaved = true;
+                try { Screen.fullScreen = false; } catch { }
+            }
+            bool newVisible;
+            try
+            {
+                newVisible = RustBridge.ToggleSpotifyWindow();
+            }
+            catch
+            {
+                RestoreWebLoginFullscreen();
+                throw;
+            }
+            if (!newVisible) RestoreWebLoginFullscreen();
+            return newVisible;
+        }
+
+        private void RestoreWebLoginFullscreen()
+        {
+            if (!_webLoginFullscreenSaved) return;
+            _webLoginFullscreenSaved = false;
+            if (_webLoginWasFullscreen)
+            {
+                _webLoginWasFullscreen = false;
+                try { Screen.fullScreen = true; } catch { }
+            }
+        }
+
         public override void Tick()
         {
+            try
+            {
+                if (_webLoginFullscreenSaved && !RustBridge.IsSpotifyWebVisible())
+                    RestoreWebLoginFullscreen();
+            }
+            catch { }
             if (HasPremiumToken()) StartPremiumCheckIfNeeded(false);
             try
             {
@@ -427,7 +470,7 @@ namespace BetterRadio
             StationSettingsLabel label = panel.AddText(_station.GetStatusSnapshot());
             panel.AddButton(Localization.Get("spotify_login_button"), () =>
             {
-                try { RustBridge.ToggleSpotifyWindow(); }
+                try { _station.ToggleWebLoginWindow(); }
                 catch (Exception ex) { ModConsole.Error("[BetterRadio] " + Localization.Format("spotify_window_error", ex.Message)); }
             });
             StationSettingsButton signInButton = null;

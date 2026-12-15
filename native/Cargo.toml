@@ -1,6 +1,6 @@
 [package]
 name = "radio_core"
-version = "2.0.0"
+version = "2.0.1"
 description = "Native audio core for the BetterRadio mod (Yandex Music + Spotify WebView2 capture)"
 edition = "2024"
 license = "MIT"

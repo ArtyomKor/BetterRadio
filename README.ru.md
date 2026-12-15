@@ -129,8 +129,8 @@ CI (`.github/workflows/`):
 5. Отправьте тег версии:
 
    ```powershell
-   git tag v2.0.0
-   git push origin v2.0.0
+   git tag v2.0.1
+   git push origin v2.0.1
    ```
 
    Перед первым релизом (или после изменения `Dockerfile`/`docker/**`/`native/Cargo.*`) запустите/проверьте workflow **Build container image**: он вшивает DLL игры в образ в GHCR с тегом по хешу содержимого. Затем `build.yml` забирает этот образ, создаёт контейнер, копирует в `/work` исходники репозитория, компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против вшитых DLL игры, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release этого тега. Сборка тега упадёт, если нужного образа или кредов Яндекса нет.
@@ -145,7 +145,7 @@ CI (`.github/workflows/`):
 
 ## Автообновление (встроенный механизм MSCLoader)
 
-BetterRadio использует встроенный механизм самообновления MSCLoader (MSCLoader 1.3+); свой апдейтер внутри мода не нужен. `Mod.Version` в `src/BetterRadio.cs` и `AssemblyVersion`/`AssemblyFileVersion` в `src/Properties/AssemblyInfo.cs` должны быть корректными версиями через точку и совпадать с тегом релиза (сейчас `2.0.0`); `build.yml` проверяет это для тегов `v*`.
+BetterRadio использует встроенный механизм самообновления MSCLoader (MSCLoader 1.3+).
 
 Разовая настройка (для автора мода, нужен Steam):
 1. Войдите через Steam на <http://my-summer-car.ovh/manage/> и вставьте команду авторизации с сайта в консоль MSCLoader (`~` в главном меню).

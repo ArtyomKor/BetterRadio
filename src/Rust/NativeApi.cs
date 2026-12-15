@@ -38,6 +38,10 @@ namespace BetterRadio
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool SpotifyWebVisibleFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool SpotifyWebStartFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -119,6 +123,7 @@ namespace BetterRadio
         internal readonly SpotifyWebToggleWindowFn SpotifyWebToggleWindow;
         internal readonly SpotifyWebLoggedInFn SpotifyWebLoggedIn;
         internal readonly SpotifyWebCheckDoneFn SpotifyWebCheckDone;
+        internal readonly SpotifyWebVisibleFn SpotifyWebVisible;
         internal readonly SpotifyWebStartFn SpotifyWebStart;
         internal readonly SpotifySdkDeviceIdFn SpotifySdkDeviceId;
         internal readonly FreeRustStringFn FreeRustString;
@@ -151,6 +156,7 @@ namespace BetterRadio
             SpotifyWebToggleWindow = Bind<SpotifyWebToggleWindowFn>(module, "spotify_web_toggle_window");
             SpotifyWebLoggedIn = Bind<SpotifyWebLoggedInFn>(module, "spotify_web_logged_in");
             SpotifyWebCheckDone = Bind<SpotifyWebCheckDoneFn>(module, "spotify_web_check_done");
+            SpotifyWebVisible = Bind<SpotifyWebVisibleFn>(module, "spotify_web_visible");
             SpotifyWebStart = Bind<SpotifyWebStartFn>(module, "spotify_web_start");
             SpotifySdkDeviceId = Bind<SpotifySdkDeviceIdFn>(module, "spotify_web_sdk_device_id");
             FreeRustString = Bind<FreeRustStringFn>(module, "free_rust_string");

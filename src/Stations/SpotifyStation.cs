@@ -39,8 +39,8 @@ namespace BetterRadio
             _premiumAuth = premiumAuth;
             _descriptor = new StationDescriptor("spotify", Localization.Get("spotify_name"), "SPOTIFY")
             {
-                MinFrequencyMHz = 86.0f,
-                MaxFrequencyMHz = 88.0f,
+                MinFrequencyMHz = 85.0f,
+                MaxFrequencyMHz = 87.0f,
                 ChannelOrder = 20
             };
         }

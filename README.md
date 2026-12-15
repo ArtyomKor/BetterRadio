@@ -9,7 +9,7 @@ In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 
 | Band | Station | Implementation |
 |------|---------|----------------|
 | **76.0–78.0 MHz** | Yandex Music — “My Wave” | Yandex Music Android API (OAuth Device Flow), MP3 streamed and decoded in Rust with Symphonia |
-| **86.0–88.0 MHz** | Spotify | Official Spotify web player or Spotify Premium OAuth + Web API/Web Playback SDK in a hidden WebView2 window; audio captured with WASAPI Process Loopback |
+| **85.0–87.0 MHz** | Spotify | Official Spotify web player or Spotify Premium OAuth + Web API/Web Playback SDK in a hidden WebView2 window; audio captured with WASAPI Process Loopback |
 
 Outside these bands the vanilla radio (including atmospheric static) is untouched. On our bands the mod feeds PCM through the game's **native radio path**: the stream is assigned to the game's `RADIO/RadioChannels/Static` AudioSource, so 3D position (`SoundSpeaker`), volume knob, radio filters and distance falloff all remain native. Static is muted only while a station is actually active; without a Yandex token or a Spotify web login the interference remains.
 
@@ -140,7 +140,7 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 1. Copy `BetterRadio.dll` to `My Winter Car\Mods` (no separate `radio_core.extra` needed).
 2. Open mod settings → **“Sign in to Yandex Music”** and confirm the device code in the browser.
 3. For Spotify, either press **“Spotify login window (show/hide)”** and log in once in the official web player window (cookies persist in `<game>\BetterRadio\SpotifyWebView2`, migrated automatically from the old temp folder on first start), or use **“Spotify Premium: sign in with browser”** with a Premium account when `SPOTIFY_CLIENT_ID` was set at build time.
-4. Tune the car radio to **76–78 MHz** (Yandex) or **86–88 MHz** (Spotify). On the home stereo/boombox and portable radio, cycle channels with the channel button/knob to reach `YANDEX` and `SPOTIFY`.
+4. Tune the car radio to **76–78 MHz** (Yandex) or **85–87 MHz** (Spotify). On the home stereo/boombox and portable radio, cycle channels with the channel button/knob to reach `YANDEX` and `SPOTIFY`.
 5. Skip with the settings button or **F6** (rebindable under MSCLoader keybinds).
 
 ## Self-update (MSCLoader built-in)

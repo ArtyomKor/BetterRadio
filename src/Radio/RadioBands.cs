@@ -13,8 +13,8 @@ namespace BetterRadio
 
         public const float YandexBandMin = 76.0f;
         public const float YandexBandMax = 78.0f;
-        public const float SpotifyBandMin = 86.0f;
-        public const float SpotifyBandMax = 88.0f;
+        public const float SpotifyBandMin = 85.0f;
+        public const float SpotifyBandMax = 87.0f;
         public const float BandEdgeTolerance = 0.05f;
 
         public const string ServiceYandex = "yandex";

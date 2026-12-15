@@ -96,6 +96,8 @@ namespace BetterRadio
         void OnDestroy()
         {
             try { _nativeOutput.EndStream(); } catch { }
+            // Останавливаем native-ядро, чтобы оно вернуло громкость WebView2.
+            try { RustBridge.StopPlayback(); } catch { }
         }
 
         private bool HasStationAuth(string service)

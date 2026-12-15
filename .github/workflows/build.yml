@@ -73,6 +73,9 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Restore .NET Framework 3.5 reference assemblies
+        run: dotnet build tests/ReferenceStubs/UnityEngine/UnityEngine.csproj -c Release --nologo
+
       - name: Prepare game references
         id: refs
         run: |

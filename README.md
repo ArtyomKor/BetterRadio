@@ -183,6 +183,8 @@ Stations are pluggable modules that third-party mods can add by referencing `Bet
 - `BetterRadio.Api.Http` - HTTP client for add-on modules: `Http.Get/Post/PostForm/Request` return `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`), `Http.WaitCallback(port, timeoutMs)` provides a one-shot loopback OAuth callback listener, and `Http.Prefetch(url[, maxBytes])` downloads the beginning of an upcoming track in the background so URL-queue playback starts instantly. Cookies from `Set-Cookie` are stored in `Http.Cookies` (`CookieJar`, with `Save`/`Load` persistence) and sent automatically; `Http.Request(..., CookieJar)` supports a separate jar. `RadioStation.WarmUp()` is called once after the world loads; `StationAudio.PrefetchTrack(track)` is a convenience wrapper for the next two upcoming songs.
 - `BetterRadio.Api.WebSocketConnection` - WebSocket client (`Connect`, `Send`, `Poll`, `Close`) for real-time APIs and remote control; uses stored cookies for the handshake and captures handshake `Set-Cookie`.
 
+Full third-party add-on example: [SoundCloudExample](https://github.com/ArtyomKor/SoundCloudExample) (OAuth PKCE, token storage, recommendations, URL-queue playback).
+
 Minimal example:
 
 ```csharp

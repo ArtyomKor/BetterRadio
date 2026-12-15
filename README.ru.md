@@ -183,6 +183,8 @@ Spotify: WebView2 (официальный веб-плеер) → звук дер
 - `BetterRadio.Api.Http` - HTTP-клиент для аддонов: `Http.Get/Post/PostForm/Request` возвращают `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`), `Http.WaitCallback(port, timeoutMs)` даёт одноразовый loopback-listener для OAuth-callback, а `Http.Prefetch(url[, maxBytes])` заранее скачивает начало следующего трека в фоне, чтобы переключение в URL-очереди было мгновенным. Cookie из `Set-Cookie` сохраняются в `Http.Cookies` (`CookieJar`, с сохранением через `Save`/`Load`) и отправляются автоматически; `Http.Request(..., CookieJar)` позволяет использовать отдельный jar. `RadioStation.WarmUp()` вызывается один раз после загрузки мира; `StationAudio.PrefetchTrack(track)` — удобная обёртка для двух следующих песен.
 - `BetterRadio.Api.WebSocketConnection` - WebSocket-клиент (`Connect`, `Send`, `Poll`, `Close`) для real-time API и удалённого управления; подставляет сохранённые cookie в handshake и сохраняет `Set-Cookie` из handshake.
 
+Полный пример стороннего аддона: [SoundCloudExample](https://github.com/ArtyomKor/SoundCloudExample) (OAuth PKCE, хранение токенов, рекомендации, воспроизведение через URL-очередь).
+
 Минимальный пример:
 
 ```csharp

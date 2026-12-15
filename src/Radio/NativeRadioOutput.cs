@@ -23,6 +23,9 @@ namespace BetterRadio
         private bool _savedHighPassState;
         private bool _origHighPassEnabled;
         private float _origHighPassCutoff;
+        private float _origStaticVolume;
+        private float _origStaticMinDistance;
+        private float _origStaticMaxDistance;
 
         private AudioClip _origStaticClip;
         private bool _origStaticLoop;
@@ -50,6 +53,23 @@ namespace BetterRadio
         {
             if (_static == null) return;
             _static.volume = Mathf.Clamp01(volume);
+        }
+
+        public void SetOutputBoost(float boost)
+        {
+            try { RustBridge.SetOutputBoost(boost); } catch { }
+        }
+
+        /// <summary>
+        /// Scales 3D attenuation distances of the stream source relative to its
+        /// original values (used to match the boombox's wider vanilla range).
+        /// </summary>
+        public void SetSpatialScale(float scale)
+        {
+            if (!_streaming || _static == null) return;
+            float factor = Mathf.Max(0.01f, scale);
+            _static.minDistance = _origStaticMinDistance * factor;
+            _static.maxDistance = _origStaticMaxDistance * factor;
         }
 
         /// <summary>Применяет ручку Bass домашней системы к фильтру нашего потока.</summary>
@@ -98,6 +118,10 @@ namespace BetterRadio
             _origStaticLoop = _static.loop;
             _origStaticTime = _static.time;
             _origStaticWasPlaying = _static.isPlaying;
+            _origStaticVolume = _static.volume;
+            _origStaticMinDistance = _static.minDistance;
+            _origStaticMaxDistance = _static.maxDistance;
+            SetOutputBoost(1f);
             _savedHighPassState = _staticHighPass != null;
             if (_staticHighPass != null)
             {
@@ -176,6 +200,7 @@ namespace BetterRadio
             _streaming = false;
 
             RadioStream.EndPlayback();
+            SetOutputBoost(1f);
 
             if (_savedHighPassState && _staticHighPass != null)
             {
@@ -190,6 +215,9 @@ namespace BetterRadio
                 _static.clip = _origStaticClip;
                 _static.loop = _origStaticLoop;
                 _static.time = _origStaticTime;
+                _static.volume = _origStaticVolume;
+                _static.minDistance = _origStaticMinDistance;
+                _static.maxDistance = _origStaticMaxDistance;
                 _static.enabled = true;
                 _static.mute = false;
                 if (_origStaticClip != null && _origStaticWasPlaying && _static.gameObject.activeInHierarchy)

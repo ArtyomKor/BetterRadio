@@ -9,7 +9,8 @@ on:
       - docker/**
       - native/Cargo.toml
       - native/Cargo.lock
-      - tests/ReferenceStubs/**
+      - tests/ReferenceStubs/Directory.Build.props
+      - tests/ReferenceStubs/UnityEngine/UnityEngine.csproj
   workflow_dispatch:
 
 concurrency:
@@ -30,8 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compute image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build" >> "$GITHUB_ENV"
+      - name: Compute image name and content tag
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build"
+          TAG=$(cat Dockerfile .dockerignore docker/build.sh native/Cargo.toml native/Cargo.lock \
+            tests/ReferenceStubs/Directory.Build.props tests/ReferenceStubs/UnityEngine/UnityEngine.csproj \
+            | sha256sum | cut -c1-12)
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -47,7 +54,9 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ env.IMAGE }}:latest
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -84,7 +93,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/work" -w /work \
             -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
-            "${{ env.IMAGE }}:latest"
+            "${{ env.IMAGE }}:${{ env.IMAGE_TAG }}"
           ls -l out/BetterRadio.dll
 
       - name: Upload container-built mod

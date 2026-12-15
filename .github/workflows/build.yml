@@ -25,8 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compute image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build:latest" >> "$GITHUB_ENV"
+      - name: Compute image name and content tag
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build"
+          TAG=$(cat Dockerfile .dockerignore docker/build.sh native/Cargo.toml native/Cargo.lock \
+            tests/ReferenceStubs/Directory.Build.props tests/ReferenceStubs/UnityEngine/UnityEngine.csproj \
+            | sha256sum | cut -c1-12)
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -37,9 +43,9 @@ jobs:
 
       - name: Pull build image (or build it locally if missing)
         run: |
-          if ! docker pull "$IMAGE"; then
-            echo "::warning::Build image not found in GHCR; building it locally."
-            docker build -t "$IMAGE" -f Dockerfile .
+          if ! docker pull "$IMAGE:$IMAGE_TAG"; then
+            echo "::warning::Build image $IMAGE:$IMAGE_TAG not found in GHCR; building it locally from Dockerfile."
+            docker build -t "$IMAGE:$IMAGE_TAG" -f Dockerfile .
           fi
 
       - name: Resolve game references repository
@@ -88,7 +94,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/work" -w /work \
             -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
-            "$IMAGE"
+            "$IMAGE:$IMAGE_TAG"
           test -f out/BetterRadio.dll
 
       - name: Upload mod artifact

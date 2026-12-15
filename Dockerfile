@@ -50,7 +50,10 @@ RUN curl -fsSL -o /tmp/pwsh.tar.gz \
     && rm /tmp/pwsh.tar.gz
 
 # Pre-warm the NuGet cache (.NET 3.5 reference assemblies) used by the C# build.
-COPY tests/ReferenceStubs /opt/warm/tests/ReferenceStubs
+# Copy only the restore inputs so changing stub source files does not invalidate
+# the image and force a full toolchain rebuild.
+COPY tests/ReferenceStubs/Directory.Build.props /opt/warm/tests/ReferenceStubs/
+COPY tests/ReferenceStubs/UnityEngine/UnityEngine.csproj /opt/warm/tests/ReferenceStubs/UnityEngine/
 RUN dotnet restore /opt/warm/tests/ReferenceStubs/UnityEngine/UnityEngine.csproj --nologo
 
 # Pre-build all Rust dependencies for x86_64-pc-windows-msvc so they live in

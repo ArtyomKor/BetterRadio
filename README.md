@@ -101,7 +101,7 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): builds `native/`, builds Unity/MSCLoader/PlayMaker stubs from `tests/ReferenceStubs`, compiles the mod against them.
-- **build.yml** (ubuntu-latest, runs on `v*` tags and manual `workflow_dispatch`): pulls the prebuilt Docker build image `ghcr.io/<owner>/betterradio-build:latest` (falls back to `docker build` if the image is missing), checks out the private game references, runs `/usr/local/bin/build-betterradio` inside the container to build `radio_core.dll` and `BetterRadio.dll`, uploads the artifact, and attaches it to GitHub Release. `GAME_REFS_TOKEN` is required; a tag build also requires the Yandex credentials.
+- **build.yml** (ubuntu-latest, runs on `v*` tags and manual `workflow_dispatch`): pulls the prebuilt Docker build image `ghcr.io/<owner>/betterradio-build:<content-hash>` (if that exact image is missing it builds it locally from `Dockerfile`, never silently using a stale image), checks out the private game references, runs `/usr/local/bin/build-betterradio` inside the container to build `radio_core.dll` and `BetterRadio.dll`, uploads the artifact, and attaches it to GitHub Release. `GAME_REFS_TOKEN` is required; a tag build also requires the Yandex credentials.
 - **docker.yml** (ubuntu-latest): builds and pushes the prebuilt build image to GHCR and runs a smoke build inside it.
 
 ### Automated GitHub release build
@@ -130,7 +130,7 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
    git push origin v1.3.0
    ```
 
-   `build.yml` runs the build inside the prebuilt Docker container (pull from GHCR, or local `docker build` fallback): it compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the real game DLLs, uploads the artifact, and attaches `BetterRadio.dll` to the GitHub Release for the tag. A tag build fails if `GAME_REFS_TOKEN` or the Yandex credentials are missing.
+   `build.yml` runs the build inside the prebuilt Docker container (pull the content-tagged image from GHCR, or local `docker build` fallback): it compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the real game DLLs, uploads the artifact, and attaches `BetterRadio.dll` to the GitHub Release for the tag. A tag build fails if `GAME_REFS_TOKEN` or the Yandex credentials are missing.
 
 ## Usage
 

@@ -70,6 +70,10 @@ RUN mkdir -p /opt/warm/native/src \
 # running `docker build`; local builds do the same with docker/build.ps1.
 COPY game-refs/UnityEngine.dll game-refs/MSCLoader.dll game-refs/PlayMaker.dll /opt/game-refs/
 
+# Keep the pre-warmed NuGet cache path stable even when a CI job container
+# overrides HOME (GitHub Actions sets HOME=/github/home).
+ENV NUGET_PACKAGES=/root/.nuget/packages
+
 COPY docker/build.sh /usr/local/bin/build-betterradio
 RUN chmod +x /usr/local/bin/build-betterradio
 

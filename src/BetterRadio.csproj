@@ -24,6 +24,7 @@
     <!-- GitHub-hosted runners do not have the Unity target framework profile;
          fall back to the .NET 3.5 reference assemblies NuGet package restored
          by tests/ReferenceStubs. -->
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And '$(NUGET_PACKAGES)' != '' And Exists('$(NUGET_PACKAGES)/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(NUGET_PACKAGES)/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
     <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
     <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
     <!-- Game assemblies reference .NET 4.x/Newtonsoft transitively, while the mod

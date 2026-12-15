@@ -15,6 +15,7 @@ namespace MSCLoader
     {
         OnLoad,
         OnMenuLoad,
+        Update,
         ModSettings
     }
 

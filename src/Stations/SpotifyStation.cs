@@ -36,12 +36,14 @@ namespace BetterRadio
         private int _webLoginPendingAction;
         private float _webLoginPendingTime;
         private float _webLoginRequestedAt;
+        private static SpotifyStation _activeInstance;
         internal event Action<string> StatusChanged;
 
         public SpotifyStation(Authorization auth, SpotifyPremiumAuth premiumAuth)
         {
             _auth = auth;
             _premiumAuth = premiumAuth;
+            _activeInstance = this;
             _descriptor = new StationDescriptor("spotify", Localization.Get("spotify_name"), "SPOTIFY")
             {
                 MinFrequencyMHz = 85.0f,
@@ -418,6 +420,12 @@ namespace BetterRadio
             _webLoginPendingAction = 2;
             _webLoginPendingTime = Time.time + 0.1f;
             return false;
+        }
+
+        internal static void TickWebLoginWindowStatic()
+        {
+            SpotifyStation station = _activeInstance;
+            if (station != null) station.TickWebLoginWindow();
         }
 
         private void TickWebLoginWindow()

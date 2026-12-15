@@ -129,8 +129,8 @@ CI (`.github/workflows/`):
 5. Отправьте тег версии:
 
    ```powershell
-   git tag v2.0.2
-   git push origin v2.0.2
+   git tag v2.0.3
+   git push origin v2.0.3
    ```
 
    Перед первым релизом (или после изменения `Dockerfile`/`docker/**`/`native/Cargo.*`) запустите/проверьте workflow **Build container image**: он вшивает DLL игры в образ в GHCR с тегом по хешу содержимого. Затем `build.yml` забирает этот образ, создаёт контейнер, копирует в `/work` исходники репозитория, компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против вшитых DLL игры, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release этого тега. Сборка тега упадёт, если нужного образа или кредов Яндекса нет.

@@ -12,7 +12,7 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "2.0.2";
+        public override string Version => "2.0.3";
         public override string Description
         {
             get
@@ -36,7 +36,13 @@ namespace BetterRadio
         {
             SetupFunction(Setup.OnMenuLoad, Mod_OnMenuLoad);
             SetupFunction(Setup.OnLoad, Mod_OnLoad);
+            SetupFunction(Setup.Update, Mod_Update);
             SetupFunction(Setup.ModSettings, Mod_Settings);
+        }
+
+        private void Mod_Update()
+        {
+            try { SpotifyStation.TickWebLoginWindowStatic(); } catch { }
         }
 
         private void Mod_OnLoad()

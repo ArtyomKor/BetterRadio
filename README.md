@@ -1,8 +1,8 @@
-<p align="center"><img src="icon.png" width="128" alt="BetterRadio icon"></p>
-
 # BetterRadio
 
 **English** | [Русский](README.ru.md)
+
+<p align="center"><img src="icon.png" width="256" alt="BetterRadio icon"></p>
 
 In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5) that adds two online stations to car radios, home stereo/boomboxes and the portable radio:
 

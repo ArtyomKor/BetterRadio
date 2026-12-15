@@ -1,8 +1,8 @@
-<p align="center"><img src="icon.png" width="128" alt="Иконка BetterRadio"></p>
-
 # BetterRadio
 
 [English](README.md) | **Русский**
+
+<p align="center"><img src="icon.png" width="256" alt="Иконка BetterRadio"></p>
 
 Внутриигровое радиомод для **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5), добавляющий две онлайн-станции в автомобильные радио, домашний стерео/бумбокс и портативное радио:
 

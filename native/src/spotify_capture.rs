@@ -5,30 +5,39 @@
 //! Spotify web player process (and its child processes) into our ring buffer.
 //! The game audio and other applications are not captured.
 
+use std::collections::HashMap;
+use std::fs;
 use std::mem::{ManuallyDrop, size_of};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
     AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+    ActivateAudioInterfaceAsync, DEVICE_STATE_ACTIVE, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
-    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDeviceEnumerator, ISimpleAudioVolume, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
 use windows::Win32::System::Com::{
-    BLOB, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, IAgileObject, IAgileObject_Impl,
+    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    IAgileObject, IAgileObject_Impl,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{HRESULT, Interface, Ref};
+use windows::core::{GUID, HRESULT, Interface, Ref};
 
 use crate::crossfade::AudioWriter;
 use crate::status::set_playback_info;
@@ -132,9 +141,276 @@ unsafe fn activate_process_loopback(pid: u32) -> Result<IAudioClient, String> {
     client
 }
 
+#[derive(Clone, Copy)]
 enum CaptureFormat {
     F32,
     I16,
+}
+
+const SPOTIFY_LOW_VOLUME: f32 = 0.0001; // -80 dB: inaudible but still present in float capture
+const SPOTIFY_CAPTURE_GAIN: f32 = 1.0 / SPOTIFY_LOW_VOLUME;
+const VOLUME_RAMP_HOLD: Duration = Duration::from_millis(700);
+const VOLUME_RESTORE_DELAY: Duration = Duration::from_millis(250);
+const VOLUME_RESCAN_INTERVAL: Duration = Duration::from_millis(300);
+
+fn volume_state_path() -> PathBuf {
+    std::env::temp_dir()
+        .join("BetterRadio")
+        .join("spotify_volume.txt")
+}
+
+fn format_saved_volume(volume: f32, muted: bool) -> String {
+    format!(
+        "volume={}\nmute={}\n",
+        volume,
+        if muted { "1" } else { "0" }
+    )
+}
+
+fn parse_saved_volume(text: &str) -> Option<(f32, bool)> {
+    let mut volume = None;
+    let mut muted = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("volume=") {
+            let parsed = value.trim().parse::<f32>().ok()?;
+            if parsed.is_finite() {
+                volume = Some(parsed.clamp(0.0, 1.0));
+            }
+        } else if let Some(value) = line.strip_prefix("mute=") {
+            match value.trim() {
+                "1" | "true" | "True" => muted = Some(true),
+                "0" | "false" | "False" => muted = Some(false),
+                _ => {}
+            }
+        }
+    }
+    Some((volume?, muted?))
+}
+
+fn read_saved_volume() -> Option<(f32, bool)> {
+    fs::read_to_string(volume_state_path())
+        .ok()
+        .and_then(|text| parse_saved_volume(&text))
+}
+
+fn write_saved_volume(volume: f32, muted: bool) -> bool {
+    let path = volume_state_path();
+    if let Some(dir) = path.parent()
+        && fs::create_dir_all(dir).is_err()
+    {
+        return false;
+    }
+    fs::write(path, format_saved_volume(volume, muted)).is_ok()
+}
+
+fn clear_saved_volume() {
+    let _ = fs::remove_file(volume_state_path());
+}
+
+fn process_parent_map() -> HashMap<u32, u32> {
+    let mut map = HashMap::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return map;
+        };
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32ProcessID != 0 {
+                    map.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    map
+}
+
+fn is_in_process_tree(pid: u32, root: u32, parents: &HashMap<u32, u32>) -> bool {
+    let mut current = pid;
+    for _ in 0..128 {
+        if current == root {
+            return true;
+        }
+        if current == 0 {
+            break;
+        }
+        match parents.get(&current) {
+            Some(&parent) => current = parent,
+            None => break,
+        }
+    }
+    false
+}
+
+/// Finds audio sessions belonging to the WebView2 process tree on all active
+/// render endpoints.
+fn render_sessions_for_tree(root_pid: u32) -> Vec<ISimpleAudioVolume> {
+    let mut out = Vec::new();
+    let parents = process_parent_map();
+    unsafe {
+        let clsid = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
+        let enumerator: IMMDeviceEnumerator = match CoCreateInstance(&clsid, None, CLSCTX_ALL) {
+            Ok(value) => value,
+            Err(_) => return out,
+        };
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
+        let devices = collection.GetCount().unwrap_or(0);
+        for i in 0..devices {
+            let Ok(device) = collection.Item(i) else {
+                continue;
+            };
+            let manager: IAudioSessionManager2 = match device.Activate(CLSCTX_ALL, None) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            let Ok(sessions) = manager.GetSessionEnumerator() else {
+                continue;
+            };
+            let count = sessions.GetCount().unwrap_or(0);
+            for j in 0..count {
+                let Ok(control) = sessions.GetSession(j) else {
+                    continue;
+                };
+                let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let pid = control2.GetProcessId().unwrap_or(0);
+                if pid == 0 || !is_in_process_tree(pid, root_pid, &parents) {
+                    continue;
+                }
+                if let Ok(volume) = control.cast::<ISimpleAudioVolume>() {
+                    out.push(volume);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Lowers the WebView2 session volume to -80 dB so the web player is inaudible
+/// while WASAPI process loopback still receives the signal (process loopback
+/// taps after per-app volume, so muting or setting volume to zero kills capture).
+/// The captured samples are amplified back by 1 / SPOTIFY_LOW_VOLUME.
+struct CaptureVolume {
+    root_pid: u32,
+    saved: Option<(f32, bool)>,
+    lowered: bool,
+    last_scan: Instant,
+    hold_until: Instant,
+}
+
+impl CaptureVolume {
+    fn new(root_pid: u32) -> Self {
+        let saved = read_saved_volume();
+        Self {
+            root_pid,
+            saved,
+            lowered: false,
+            last_scan: Instant::now() - VOLUME_RESCAN_INTERVAL,
+            hold_until: Instant::now(),
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.last_scan.elapsed() < VOLUME_RESCAN_INTERVAL {
+            return;
+        }
+        self.last_scan = Instant::now();
+        let sessions = render_sessions_for_tree(self.root_pid);
+        if sessions.is_empty() {
+            self.lowered = false;
+            return;
+        }
+
+        if self.saved.is_none() {
+            let first = &sessions[0];
+            let volume = unsafe { first.GetMasterVolume() }
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0);
+            let muted = unsafe { first.GetMute() }
+                .map(|value| value.as_bool())
+                .unwrap_or(false);
+            if !write_saved_volume(volume, muted) {
+                self.lowered = false;
+                return;
+            }
+            self.saved = Some((volume, muted));
+        }
+
+        let mut changed = false;
+        let mut all_lowered = true;
+        for session in &sessions {
+            let current = unsafe { session.GetMasterVolume() }.unwrap_or(1.0);
+            let muted = unsafe { session.GetMute() }
+                .map(|value| value.as_bool())
+                .unwrap_or(false);
+            if muted && unsafe { session.SetMute(false, ptr::null()) }.is_ok() {
+                changed = true;
+            }
+            if current > SPOTIFY_LOW_VOLUME * 1.5
+                && unsafe { session.SetMasterVolume(SPOTIFY_LOW_VOLUME, ptr::null()) }.is_ok()
+            {
+                changed = true;
+            }
+            let now_volume = unsafe { session.GetMasterVolume() }.unwrap_or(current);
+            let now_muted = unsafe { session.GetMute() }
+                .map(|value| value.as_bool())
+                .unwrap_or(muted);
+            if now_muted || now_volume > SPOTIFY_LOW_VOLUME * 1.5 {
+                all_lowered = false;
+            }
+        }
+
+        if changed {
+            self.hold_until = Instant::now() + VOLUME_RAMP_HOLD;
+        }
+        self.lowered = all_lowered;
+    }
+
+    /// Returns 1 / LOW_VOLUME once the volume ramp has settled, 0 while the
+    /// WebView2 output is still audible or not yet lowered (drop those samples).
+    fn capture_gain(&self) -> f32 {
+        if self.lowered && Instant::now() >= self.hold_until {
+            SPOTIFY_CAPTURE_GAIN
+        } else {
+            0.0
+        }
+    }
+
+    fn restore(&mut self) {
+        let Some((volume, muted)) = self.saved.take() else {
+            return;
+        };
+        // Give the webview a moment to process the pause command before raising volume.
+        std::thread::sleep(VOLUME_RESTORE_DELAY);
+        let sessions = render_sessions_for_tree(self.root_pid);
+        if sessions.is_empty() {
+            self.saved = Some((volume, muted));
+            return;
+        }
+        for session in &sessions {
+            let _ = unsafe { session.SetMute(false, ptr::null()) };
+            let _ = unsafe { session.SetMasterVolume(volume, ptr::null()) };
+            if muted {
+                let _ = unsafe { session.SetMute(true, ptr::null()) };
+            }
+        }
+        clear_saved_volume();
+    }
+}
+
+impl Drop for CaptureVolume {
+    fn drop(&mut self) {
+        self.restore();
+    }
 }
 
 fn try_init_client(client: &IAudioClient) -> Result<(CaptureFormat, i64), String> {
@@ -196,13 +472,22 @@ fn try_init_client(client: &IAudioClient) -> Result<(CaptureFormat, i64), String
     ))
 }
 
-fn push_samples(writer: &mut AudioWriter, samples: &[f32]) -> bool {
+fn push_scaled_samples(writer: &mut AudioWriter, samples: &[f32], gain: f32) -> bool {
+    if gain <= 0.0 {
+        return true;
+    }
     for &s in samples {
-        if !writer.push_sample(s) {
+        let sample = (s * gain).clamp(-1.0, 1.0);
+        if !writer.push_sample(sample) {
             return false;
         }
     }
     true
+}
+
+#[cfg(test)]
+fn push_samples(writer: &mut AudioWriter, samples: &[f32]) -> bool {
+    push_scaled_samples(writer, samples, 1.0)
 }
 
 fn run_loopback_capture(
@@ -217,6 +502,10 @@ fn run_loopback_capture(
             .GetService()
             .map_err(|e| format!("GetService IAudioCaptureClient: {e}"))?
     };
+    let mut volume = match format {
+        CaptureFormat::F32 => Some(CaptureVolume::new(pid)),
+        CaptureFormat::I16 => None,
+    };
     unsafe {
         client
             .Start()
@@ -226,6 +515,9 @@ fn run_loopback_capture(
     let result = loop {
         if stop.load(Ordering::SeqCst) || writer.should_abort() {
             break Ok(());
+        }
+        if let Some(control) = volume.as_mut() {
+            control.tick();
         }
 
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
@@ -256,10 +548,11 @@ fn run_loopback_capture(
                 if !silent && !data.is_null() {
                     let ok = match format {
                         CaptureFormat::F32 => {
+                            let gain = volume.as_ref().map_or(1.0, |v| v.capture_gain());
                             let slice = unsafe {
                                 std::slice::from_raw_parts(data as *const f32, frames as usize * 2)
                             };
-                            push_samples(writer, slice)
+                            push_scaled_samples(writer, slice, gain)
                         }
                         CaptureFormat::I16 => {
                             let slice = unsafe {
@@ -308,6 +601,7 @@ fn run_loopback_capture(
     };
 
     let _ = unsafe { client.Stop() };
+    drop(volume);
     result
 }
 
@@ -368,6 +662,37 @@ mod tests {
     use super::*;
     use ringbuf::HeapRb;
     use ringbuf::traits::{Consumer, Split};
+
+    #[test]
+    fn formats_and_parses_saved_volume_state() {
+        let text = format_saved_volume(0.42, true);
+        assert_eq!(parse_saved_volume(&text), Some((0.42, true)));
+        assert_eq!(
+            parse_saved_volume("volume=2.0\nmute=0\n").map(|(v, _)| v),
+            Some(1.0)
+        );
+        assert!(parse_saved_volume("garbage").is_none());
+        assert!(parse_saved_volume("volume=0.5").is_none());
+    }
+
+    #[test]
+    fn scales_and_clamps_captured_samples() {
+        let rb = HeapRb::<f32>::new(8);
+        let (producer, mut consumer) = rb.split();
+        let stop = Arc::new(AtomicBool::new(false));
+        let skip = Arc::new(AtomicBool::new(false));
+        let mut writer = AudioWriter::new_direct(producer, stop, skip);
+
+        assert!(push_scaled_samples(
+            &mut writer,
+            &[0.0001, -0.0001],
+            10_000.0
+        ));
+        assert!((consumer.try_pop().unwrap() - 1.0).abs() < 1e-4);
+        assert!((consumer.try_pop().unwrap() + 1.0).abs() < 1e-4);
+        assert!(push_scaled_samples(&mut writer, &[0.5], 0.0));
+        assert_eq!(consumer.try_pop(), None);
+    }
 
     #[test]
     fn pushes_captured_samples_into_writer() {

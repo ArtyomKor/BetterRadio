@@ -1,0 +1,13 @@
+.git
+.gitignore
+.vs
+.idea
+**/bin
+**/obj
+native/target
+src/Resources/radio_core.dat
+game-refs
+out
+*.zip
+*.user
+*.pdb

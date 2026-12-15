@@ -18,6 +18,7 @@ namespace BetterRadio
         private AudioSource _folk;
         private AudioSource _static;
         private AudioSource _staticAntenna;
+        private AudioClip _streamClip;
 
         private AudioClip _origStaticClip;
         private bool _origStaticLoop;
@@ -77,7 +78,8 @@ namespace BetterRadio
             _static.enabled = true;
             _static.mute = false;
             _static.loop = true;
-            _static.clip = RadioStream.GetOrCreateClip();
+            _streamClip = RadioStream.GetOrCreateClip();
+            _static.clip = _streamClip;
 
             RadioStream.BeginPlayback();
             _static.Stop();
@@ -103,6 +105,20 @@ namespace BetterRadio
             if (!_static.gameObject.activeSelf) _static.gameObject.SetActive(true);
             if (!_static.enabled) _static.enabled = true;
             if (_static.mute) _static.mute = false;
+            if (!_static.loop) _static.loop = true;
+
+            // Игра может вернуть Static штатный клип при вращении ручек —
+            // возвращаем наш поток, иначе музыка пропадает/превращается в помехи.
+            if (_static.clip != _streamClip)
+            {
+                _static.clip = _streamClip;
+                try
+                {
+                    _static.Stop();
+                    if (RadioStream.IsPlaying) _static.Play();
+                }
+                catch { }
+            }
 
             // Не даём игре включить/озвучить другие штатные каналы
             foreach (var o in _others)

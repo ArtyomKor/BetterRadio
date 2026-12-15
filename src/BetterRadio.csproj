@@ -24,7 +24,8 @@
     <!-- GitHub-hosted runners do not have the Unity target framework profile;
          fall back to the .NET 3.5 reference assemblies NuGet package restored
          by tests/ReferenceStubs. -->
-    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net35\1.0.3\build\.NETFramework\v3.5\mscorlib.dll')">$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net35\1.0.3\build\.NETFramework\v3.5</FrameworkPathOverride>
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(UserProfile)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
+    <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5/mscorlib.dll')">$(HOME)/.nuget/packages/microsoft.netframework.referenceassemblies.net35/1.0.3/build/.NETFramework/v3.5</FrameworkPathOverride>
     <!-- Game assemblies reference .NET 4.x/Newtonsoft transitively, while the mod
          only uses their primary API. Skip indirect dependency scanning so CI
          runners do not reject MSCLoader/PlayMaker with MSB3258/MSB3275. -->
@@ -34,15 +35,20 @@
     <Deterministic>true</Deterministic>
 
     <!-- Native Rust core (sibling directory in the monorepo) -->
-    <RustCoreProjectDir Condition="'$(RustCoreProjectDir)' == ''">$(MSBuildProjectDirectory)\..\native</RustCoreProjectDir>
-    <RustCoreDllPath>$(RustCoreProjectDir)\target\x86_64-pc-windows-msvc\release\radio_core.dll</RustCoreDllPath>
-    <PackedCorePath>$(MSBuildProjectDirectory)\Resources\radio_core.dat</PackedCorePath>
+    <RustCoreProjectDir Condition="'$(RustCoreProjectDir)' == ''">$(MSBuildProjectDirectory)/../native</RustCoreProjectDir>
+    <RustCoreDllPath Condition="'$(RustCoreDllPath)' == ''">$(RustCoreProjectDir)/target/x86_64-pc-windows-msvc/release/radio_core.dll</RustCoreDllPath>
+    <PackedCorePath>$(MSBuildProjectDirectory)/Resources/radio_core.dat</PackedCorePath>
 
     <!-- Game references / optional copy destination.
          Local paths come from an untracked Directory.Build.props, environment variables
          (MWC_MANAGED_DIR / MWC_MODS_DIR), or CLI properties (/p:GameManagedDir=...). -->
     <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(MWC_MANAGED_DIR)</GameManagedDir>
     <MWCMODSFOLDER Condition="'$(MWCMODSFOLDER)' == ''">$(MWC_MODS_DIR)</MWCMODSFOLDER>
+
+    <!-- Cross-platform packing helper (Windows PowerShell or PowerShell 7). -->
+    <PowerShellExe Condition="'$(PowerShellExe)' == ''">powershell</PowerShellExe>
+    <PowerShellFlags Condition="'$(OS)' == 'Windows_NT'">-NoProfile -ExecutionPolicy Bypass</PowerShellFlags>
+    <PowerShellFlags Condition="'$(OS)' != 'Windows_NT'">-NoProfile</PowerShellFlags>
   </PropertyGroup>
 
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
@@ -68,15 +74,15 @@
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="UnityEngine">
-      <HintPath>$(GameManagedDir)\UnityEngine.dll</HintPath>
+      <HintPath>$(GameManagedDir)/UnityEngine.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="MSCLoader">
-      <HintPath>$(GameManagedDir)\MSCLoader.dll</HintPath>
+      <HintPath>$(GameManagedDir)/MSCLoader.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="PlayMaker">
-      <HintPath>$(GameManagedDir)\PlayMaker.dll</HintPath>
+      <HintPath>$(GameManagedDir)/PlayMaker.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>
@@ -116,10 +122,10 @@
   <Target Name="PackRustCore"
           BeforeTargets="BeforeBuild;PrepareResources;CoreCompile"
           DependsOnTargets="EnsureRustCore"
-          Inputs="$(RustCoreDllPath);$(MSBuildProjectDirectory)\Tools\pack_core.ps1"
+          Inputs="$(RustCoreDllPath);$(MSBuildProjectDirectory)/Tools/pack_core.ps1"
           Outputs="$(PackedCorePath)">
-    <MakeDir Directories="$(MSBuildProjectDirectory)\Resources" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Tools\pack_core.ps1&quot; -InputDll &quot;$(RustCoreDllPath)&quot; -OutputFile &quot;$(PackedCorePath)&quot;" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)/Resources" />
+    <Exec Command="&quot;$(PowerShellExe)&quot; $(PowerShellFlags) -File &quot;$(MSBuildProjectDirectory)/Tools/pack_core.ps1&quot; -InputDll &quot;$(RustCoreDllPath)&quot; -OutputFile &quot;$(PackedCorePath)&quot;" />
   </Target>
 
   <!-- Copy the single-file mod to the game's Mods folder on local Release builds. -->
@@ -127,7 +133,7 @@
           AfterTargets="Build"
           Condition="'$(Configuration)' == 'Release' And '$(MWCMODSFOLDER)' != '' And '$(MWCMODSFOLDER)' != 'NONE' And Exists('$(MWCMODSFOLDER)')">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MWCMODSFOLDER)" />
-    <Delete Files="$(MWCMODSFOLDER)\radio_core.extra" Condition="Exists('$(MWCMODSFOLDER)\radio_core.extra')" />
+    <Delete Files="$(MWCMODSFOLDER)/radio_core.extra" Condition="Exists('$(MWCMODSFOLDER)/radio_core.extra')" />
     <Message Importance="high" Text="[BetterRadio] Copied $(TargetFileName) to $(MWCMODSFOLDER)" />
   </Target>
 </Project>

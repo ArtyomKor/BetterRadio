@@ -1,0 +1,96 @@
+name: Build container image
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - native/Cargo.toml
+      - native/Cargo.lock
+      - tests/ReferenceStubs/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: Build and push build image
+    runs-on: ubuntu-latest
+    env:
+      GAME_REFS_TOKEN: ${{ secrets.GAME_REFS_TOKEN }}
+      GAME_REFS_REPO: ${{ vars.GAME_REFS_REPO }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Resolve game references repository
+        if: env.GAME_REFS_TOKEN != ''
+        run: |
+          repo="${GAME_REFS_REPO:-${{ github.repository_owner }}/BetterRadio-game-refs}"
+          echo "GAME_REFS_REPO_RESOLVED=$repo" >> "$GITHUB_ENV"
+
+      - name: Checkout game references
+        if: env.GAME_REFS_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GAME_REFS_REPO_RESOLVED }}
+          token: ${{ env.GAME_REFS_TOKEN }}
+          path: game-refs-repo
+          persist-credentials: false
+
+      - name: Smoke build inside container
+        if: env.GAME_REFS_TOKEN != ''
+        env:
+          YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
+          YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
+        run: |
+          mkdir -p game-refs
+          unzip -q -o game-refs-repo/game-refs.zip -d game-refs
+          for f in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
+            if [ ! -f "game-refs/$f" ]; then
+              found=$(find game-refs -name "$f" | head -n1)
+              [ -n "$found" ] && cp "$found" "game-refs/$f"
+            fi
+            test -f "game-refs/$f"
+          done
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
+            "${{ env.IMAGE }}:latest"
+          ls -l out/BetterRadio.dll
+
+      - name: Upload container-built mod
+        if: env.GAME_REFS_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterRadio-container-smoke
+          path: out/BetterRadio.dll
+          if-no-files-found: error

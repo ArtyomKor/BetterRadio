@@ -17,6 +17,10 @@ namespace BetterRadio
         private const float InfoPollIntervalSeconds = 1f;
         private const float StartRetryDelaySeconds = 5f;
         private const float SpotifyWebStartRetrySeconds = 5f;
+        // Небольшая задержка перед остановкой потока: при вращении ручек частота
+        // или громкость могут на миг выйти из диапазона/упасть, и без неё станция
+        // перезапускается с начала (обрывы и щелчки).
+        private const float StopGraceSeconds = 1.2f;
 
         private Authorization _auth = new Authorization();
         private readonly List<RadioInstance> _radios = new List<RadioInstance>();
@@ -26,6 +30,7 @@ namespace BetterRadio
         private RadioInstance _activeRadio;
         private string _activeService = "";
         private float _nextStartAttemptTime = 0f;
+        private float _stationLostAt = -1f;
 
         private float _nextInfoPollTime = 0f;
         private string _lastInfoState = "";
@@ -167,10 +172,21 @@ namespace BetterRadio
 
             if (best == null)
             {
-                if (_activeRadio != null) StopActiveStream();
-                else _nativeOutput.EndStream();
+                if (_activeRadio != null)
+                {
+                    if (_stationLostAt < 0f) _stationLostAt = Time.time;
+                    if (Time.time - _stationLostAt >= StopGraceSeconds)
+                        StopActiveStream();
+                    else if (!_nativeOutput.IsStreaming)
+                        _nativeOutput.BeginStream();
+                }
+                else
+                {
+                    _nativeOutput.EndStream();
+                }
                 return;
             }
+            _stationLostAt = -1f;
 
             if (_activeRadio == best && _activeService == bestService)
             {
@@ -278,6 +294,7 @@ namespace BetterRadio
 
             _activeRadio = null;
             _activeService = "";
+            _stationLostAt = -1f;
             _lastInfoState = "";
             _lastTitle = "";
             _lastErrorText = "";

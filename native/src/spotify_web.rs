@@ -414,6 +414,7 @@ fn webview_thread_main() -> Result<(), String> {
         })
         .with_new_window_req_handler(|_url, _features| NewWindowResponse::Allow);
 
+    let startup_url = url.clone();
     let builder = if sdk_mode {
         builder.with_html(build_sdk_html(&sdk_token))
     } else {
@@ -471,6 +472,7 @@ fn webview_thread_main() -> Result<(), String> {
         let _ = proxy_main.send_event(WebEvent::Show(true));
     }
 
+    let mut initial_url_sent = sdk_mode;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -480,6 +482,14 @@ fn webview_thread_main() -> Result<(), String> {
                         window.set_focusable(true);
                         window.set_visible(true);
                         window.set_focus();
+                        // Reload the initial page once the window is actually
+                        // visible: a navigation started while the helper
+                        // window was hidden can end up on a blank page.
+                        if !initial_url_sent {
+                            initial_url_sent = true;
+                            let _ = webview.load_url(&startup_url);
+                        }
+                        let _ = webview.focus();
                         // Keep the game restored (windowed) behind the login
                         // window instead of leaving it minimized.
                         if !game_hwnd.0.is_null() {

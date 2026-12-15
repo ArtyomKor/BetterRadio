@@ -1,3 +1,5 @@
+<p align="center"><img src="icon.png" width="128" alt="Иконка BetterRadio"></p>
+
 # BetterRadio
 
 [English](README.md) | **Русский**

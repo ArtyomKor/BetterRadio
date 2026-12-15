@@ -5,6 +5,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$gameRefs = Join-Path $root "game-refs"
+
+foreach ($name in "UnityEngine.dll", "MSCLoader.dll", "PlayMaker.dll") {
+    $path = Join-Path $gameRefs $name
+    if (-not (Test-Path $path)) {
+        Write-Error "Missing $path. Put Unity/MSCLoader/PlayMaker DLLs into .\game-refs before building the container image."
+        exit 1
+    }
+}
 
 if ($Rebuild) {
     docker build -t $Image -f (Join-Path $root "Dockerfile") $root

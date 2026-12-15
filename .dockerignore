@@ -6,7 +6,7 @@
 **/obj
 native/target
 src/Resources/radio_core.dat
-game-refs
+game-refs-repo
 out
 *.zip
 *.user

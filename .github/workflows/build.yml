@@ -17,11 +17,6 @@ jobs:
   build:
     name: Build release mod (Docker container)
     runs-on: ubuntu-latest
-    env:
-      # Read-only token for the private repository with game-refs.zip
-      # (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll).
-      GAME_REFS_TOKEN: ${{ secrets.GAME_REFS_TOKEN }}
-      GAME_REFS_REPO: ${{ vars.GAME_REFS_REPO }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,61 +36,48 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Pull build image (or build it locally if missing)
+      - name: Pull prebuilt build image
         run: |
           if ! docker pull "$IMAGE:$IMAGE_TAG"; then
-            echo "::warning::Build image $IMAGE:$IMAGE_TAG not found in GHCR; building it locally from Dockerfile."
-            docker build -t "$IMAGE:$IMAGE_TAG" -f Dockerfile .
-          fi
-
-      - name: Resolve game references repository
-        if: env.GAME_REFS_TOKEN != ''
-        run: |
-          repo="${GAME_REFS_REPO:-${{ github.repository_owner }}/BetterRadio-game-refs}"
-          echo "GAME_REFS_REPO_RESOLVED=$repo" >> "$GITHUB_ENV"
-
-      - name: Checkout game references
-        if: env.GAME_REFS_TOKEN != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.GAME_REFS_REPO_RESOLVED }}
-          token: ${{ env.GAME_REFS_TOKEN }}
-          path: game-refs-repo
-          persist-credentials: false
-
-      - name: Prepare game references
-        run: |
-          if [ -z "$GAME_REFS_TOKEN" ]; then
-            echo "::error::GAME_REFS_TOKEN secret is required to build BetterRadio.dll against game assemblies."
+            echo "::error::Build image $IMAGE:$IMAGE_TAG is missing in GHCR. Run the 'Build container image' workflow first."
             exit 1
           fi
-          mkdir -p game-refs
-          unzip -q -o game-refs-repo/game-refs.zip -d game-refs
-          for f in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
-            if [ ! -f "game-refs/$f" ]; then
-              found=$(find game-refs -name "$f" | head -n1)
-              [ -n "$found" ] && cp "$found" "game-refs/$f"
-            fi
-            test -f "game-refs/$f"
-          done
 
-      - name: Build BetterRadio.dll inside container
+      - name: Create container and copy current sources into it
         env:
           YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
           YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
         run: |
-          if [ -z "$YANDEX_CLIENT_ID" ] || [ -z "$YANDEX_CLIENT_SECRET" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-              echo "::error::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET are required for release builds."
-              exit 1
-            fi
-            echo "::warning::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET are not set; Yandex Music login will be disabled."
+          cid=$(docker create \
+            -e YANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" \
+            -e YANDEX_CLIENT_SECRET="$YANDEX_CLIENT_SECRET" \
+            "$IMAGE:$IMAGE_TAG")
+          echo "CONTAINER_ID=$cid" >> "$GITHUB_ENV"
+          tar --exclude=.git --exclude=out --exclude=bin --exclude=obj --exclude=target \
+            --exclude=game-refs --exclude=game-refs-repo -cf - . | docker cp - "$cid:/work"
+
+      - name: Build inside container
+        run: |
+          docker start -a "$CONTAINER_ID" || true
+          code=$(docker wait "$CONTAINER_ID")
+          if [ "$code" -ne 0 ]; then
+            echo "::error::Container build failed with exit code $code"
+            exit "$code"
           fi
-          docker run --rm \
-            -v "$PWD:/work" -w /work \
-            -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
-            "$IMAGE:$IMAGE_TAG"
+
+      - name: Extract BetterRadio.dll
+        run: |
+          mkdir -p out
+          docker cp "$CONTAINER_ID:/work/out/BetterRadio.dll" out/BetterRadio.dll
+          docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
           test -f out/BetterRadio.dll
+
+      - name: Remove build container
+        if: always()
+        run: |
+          if [ -n "${CONTAINER_ID:-}" ]; then
+            docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+          fi
 
       - name: Upload mod artifact
         uses: actions/upload-artifact@v4

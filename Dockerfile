@@ -65,6 +65,11 @@ RUN mkdir -p /opt/warm/native/src \
     && cargo xwin build --release --target x86_64-pc-windows-msvc --lib --locked \
     && rm -rf /opt/warm
 
+# Game managed assemblies needed by the C# compiler. The CI image workflow
+# downloads them from the private game-refs repository into ./game-refs before
+# running `docker build`; local builds do the same with docker/build.ps1.
+COPY game-refs/UnityEngine.dll game-refs/MSCLoader.dll game-refs/PlayMaker.dll /opt/game-refs/
+
 COPY docker/build.sh /usr/local/bin/build-betterradio
 RUN chmod +x /usr/local/bin/build-betterradio
 

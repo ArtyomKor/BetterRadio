@@ -2,13 +2,16 @@
 set -euo pipefail
 
 ROOT="${BETTERRADIO_WORKDIR:-/work}"
-GAME_REFS="${GAME_REFS_DIR:-$ROOT/game-refs}"
+GAME_REFS="${GAME_REFS_DIR:-/opt/game-refs}"
+if [ ! -f "$GAME_REFS/UnityEngine.dll" ] && [ -f "$ROOT/game-refs/UnityEngine.dll" ]; then
+    GAME_REFS="$ROOT/game-refs"
+fi
 TARGET_DIR="${CARGO_TARGET_DIR:-/opt/cargo-target}"
 RUST_DLL="$TARGET_DIR/x86_64-pc-windows-msvc/release/radio_core.dll"
 
 for name in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
     if [ ! -f "$GAME_REFS/$name" ]; then
-        echo "Missing $GAME_REFS/$name (mount game references into /work/game-refs)" >&2
+        echo "Missing $GAME_REFS/$name (expected game assemblies baked into the image at /opt/game-refs)" >&2
         exit 1
     fi
 done

@@ -31,6 +31,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve game references repository
+        if: env.GAME_REFS_TOKEN != ''
+        run: |
+          repo="${GAME_REFS_REPO:-${{ github.repository_owner }}/BetterRadio-game-refs}"
+          echo "GAME_REFS_REPO_RESOLVED=$repo" >> "$GITHUB_ENV"
+
+      - name: Checkout game references
+        if: env.GAME_REFS_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GAME_REFS_REPO_RESOLVED }}
+          token: ${{ env.GAME_REFS_TOKEN }}
+          path: game-refs-repo
+          persist-credentials: false
+
+      - name: Prepare game references for image
+        run: |
+          if [ -z "$GAME_REFS_TOKEN" ]; then
+            echo "::error::GAME_REFS_TOKEN secret is required to bake game assemblies into the build image."
+            exit 1
+          fi
+          mkdir -p game-refs
+          unzip -q -o game-refs-repo/game-refs.zip -d game-refs
+          for f in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
+            if [ ! -f "game-refs/$f" ]; then
+              found=$(find game-refs -name "$f" | head -n1)
+              [ -n "$found" ] && cp "$found" "game-refs/$f"
+            fi
+            test -f "game-refs/$f"
+          done
+
       - name: Compute image name and content tag
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/betterradio-build"
@@ -60,44 +91,30 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Resolve game references repository
-        if: env.GAME_REFS_TOKEN != ''
-        run: |
-          repo="${GAME_REFS_REPO:-${{ github.repository_owner }}/BetterRadio-game-refs}"
-          echo "GAME_REFS_REPO_RESOLVED=$repo" >> "$GITHUB_ENV"
-
-      - name: Checkout game references
-        if: env.GAME_REFS_TOKEN != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.GAME_REFS_REPO_RESOLVED }}
-          token: ${{ env.GAME_REFS_TOKEN }}
-          path: game-refs-repo
-          persist-credentials: false
-
-      - name: Smoke build inside container
-        if: env.GAME_REFS_TOKEN != ''
+      - name: Smoke build inside fresh container
         env:
           YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
           YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
         run: |
-          mkdir -p game-refs
-          unzip -q -o game-refs-repo/game-refs.zip -d game-refs
-          for f in UnityEngine.dll MSCLoader.dll PlayMaker.dll; do
-            if [ ! -f "game-refs/$f" ]; then
-              found=$(find game-refs -name "$f" | head -n1)
-              [ -n "$found" ] && cp "$found" "game-refs/$f"
-            fi
-            test -f "game-refs/$f"
-          done
-          docker run --rm \
-            -v "$PWD:/work" -w /work \
-            -e YANDEX_CLIENT_ID -e YANDEX_CLIENT_SECRET \
-            "${{ env.IMAGE }}:${{ env.IMAGE_TAG }}"
+          docker pull "$IMAGE:$IMAGE_TAG"
+          cid=$(docker create \
+            -e YANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" \
+            -e YANDEX_CLIENT_SECRET="$YANDEX_CLIENT_SECRET" \
+            "$IMAGE:$IMAGE_TAG")
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          tar --exclude=.git --exclude=out --exclude=bin --exclude=obj --exclude=target \
+            --exclude=game-refs --exclude=game-refs-repo -cf - . | docker cp - "$cid:/work"
+          docker start -a "$cid" || true
+          code=$(docker wait "$cid")
+          if [ "$code" -ne 0 ]; then
+            echo "::error::Smoke build failed with exit code $code"
+            exit "$code"
+          fi
+          mkdir -p out
+          docker cp "$cid:/work/out/BetterRadio.dll" out/BetterRadio.dll
           ls -l out/BetterRadio.dll
 
       - name: Upload container-built mod
-        if: env.GAME_REFS_TOKEN != ''
         uses: actions/upload-artifact@v4
         with:
           name: BetterRadio-container-smoke

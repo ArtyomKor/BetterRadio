@@ -75,7 +75,7 @@ msbuild src\BetterRadio.csproj /p:Configuration=Release
 
 ### Docker-контейнер для сборки
 
-`Dockerfile` описывает Linux-образ для кросс-компиляции: Rust + `cargo-xwin` (цель MSVC), .NET SDK MSBuild, PowerShell 7 и прогретые кэши Cargo/NuGet. Он собирает тот же Windows `BetterRadio.dll` без Visual Studio; workflow `Build container image` публикует образ как `ghcr.io/<owner>/betterradio-build:latest`.
+`Dockerfile` описывает самодостаточный Linux-образ для кросс-компиляции: Rust + `cargo-xwin` (цель MSVC), .NET SDK MSBuild, PowerShell 7, прогретые кэши Cargo/NuGet и managed-сборки игры (`UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll`), вшитые в `/opt/game-refs`. Он собирает тот же Windows `BetterRadio.dll` без Visual Studio. Workflow `Build container image` скачивает сборки из приватного репозитория `game-refs` и публикует образ в `ghcr.io/<owner>/betterradio-build` с тегами `:latest` и `:<content-hash>`.
 
 ```powershell
 # Положите DLL игры в ./game-refs (UnityEngine.dll, MSCLoader.dll, PlayMaker.dll)
@@ -83,7 +83,7 @@ docker\build.ps1 -Rebuild
 # Результат: out\BetterRadio.dll
 ```
 
-В CI образ собирается и проверяется workflow `.github/workflows/docker.yml`; локальная обёртка запускает тот же entrypoint `/usr/local/bin/build-betterradio`. Креды Яндекса берутся из `native\.cargo\config.toml` (монтируется вместе с репозиторием) или из переменных `YANDEX_CLIENT_ID` / `YANDEX_CLIENT_SECRET`.
+В CI образ собирается и проверяется workflow `.github/workflows/docker.yml`: он забирает приватные DLL игры, вшивает их в `/opt/game-refs`, собирает и публикует образ, затем создаёт свежий контейнер из этого образа, копирует в него репозиторий в `/work`, собирает `BetterRadio.dll` внутри и вытаскивает результат. `build.yml` для релизов делает то же самое: тянет образ с точным тегом по хешу содержимого, создаёт свежий контейнер, копирует текущие исходники в `/work` через `docker cp`, запускает `/usr/local/bin/build-betterradio`, забирает `out/BetterRadio.dll` обратно и публикует его как artifact/ассет GitHub Release. Локальная обёртка запускает тот же entrypoint; креды Яндекса берутся из `native\.cargo\config.toml` (монтируется вместе с репозиторием) или из переменных `YANDEX_CLIENT_ID` / `YANDEX_CLIENT_SECRET`.
 
 ## Тесты
 
@@ -101,8 +101,8 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
-- **build.yml** (ubuntu-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): забирает готовый Docker-образ `ghcr.io/<owner>/betterradio-build:<content-hash>` (если именно такого образа нет — собирает его локально из `Dockerfile`, не используя молча устаревший образ), выкачивает приватные DLL игры, запускает `/usr/local/bin/build-betterradio` внутри контейнера для сборки `radio_core.dll` и `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release. `GAME_REFS_TOKEN` обязателен; для сборки тега также нужны креды Яндекса.
-- **docker.yml** (ubuntu-latest): собирает и публикует Docker-образ сборки в GHCR и делает smoke-сборку мода внутри него.
+- **build.yml** (ubuntu-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): забирает образ `ghcr.io/<owner>/betterradio-build:<content-hash>` (если такого образа нет — падает с ошибкой, не используя молча устаревший образ), создаёт из него контейнер, копирует текущие исходники в `/work`, собирает внутри контейнера `radio_core.dll` и `BetterRadio.dll`, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release. Для сборки тега нужны креды Яндекса; `GAME_REFS_TOKEN` не нужен, потому что DLL игры уже внутри образа.
+- **docker.yml** (ubuntu-latest): забирает приватные DLL игры, вшивает их в образ сборки, публикует `:latest` и `:<content-hash>` в GHCR, затем делает smoke-сборку в свежем контейнере из опубликованного образа. Требует `GAME_REFS_TOKEN`.
 
 ### Автоматическая сборка релиза на GitHub
 
@@ -130,7 +130,7 @@ CI (`.github/workflows/`):
    git push origin v1.3.0
    ```
 
-   `build.yml` запускает сборку внутри готового Docker-контейнера (pull образа с тегом по хешу содержимого из GHCR или локальный `docker build`, если образа нет): компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против реальных DLL игры, загружает artifact и прикрепляет `BetterRadio.dll` к GitHub Release этого тега. Сборка тега упадёт, если не заданы `GAME_REFS_TOKEN` или креды Яндекса.
+   Перед первым релизом (или после изменения `Dockerfile`/`docker/**`/`native/Cargo.*`) запустите/проверьте workflow **Build container image**: он вшивает DLL игры в образ в GHCR с тегом по хешу содержимого. Затем `build.yml` забирает этот образ, создаёт контейнер, копирует в `/work` исходники репозитория, компилирует `radio_core.dll` через `cargo-xwin`, встраивает его в `BetterRadio.dll`, скомпилированный против вшитых DLL игры, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release этого тега. Сборка тега упадёт, если нужного образа или кредов Яндекса нет.
 
 ## Использование
 

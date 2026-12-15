@@ -14,7 +14,7 @@ Outside these bands the vanilla radio (including atmospheric static) is untouche
 ## Features
 
 - **Yandex Music** without Plus limits: Device Flow login, continuous “My Wave” batches (all ~5 tracks from each rotor response), 100-track recent history deduplication, 2-second crossfade.
-- **Spotify (Plan Z)** via the official web player: Spotify handles account, recommendations, ads and Widevine DRM inside WebView2. The mod injects a small JS controller (play/pause/next, media metadata) and captures only the WebView2 process tree audio via Windows WASAPI Process Loopback.
+- **Spotify (Plan Z)** via the official web player: Spotify handles account, recommendations, ads and Widevine DRM inside WebView2. The mod injects a small JS controller (play/pause/next, media metadata) and captures only the WebView2 process tree audio via Windows WASAPI Process Loopback. While playing, the WebView2 mixer volume is temporarily lowered to -80 dB (the float stream is still captured and amplified back in Rust) and restored on stop, so the music is audible only through the car radio.
 - **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); output through the game's `Static` AudioSource and its filters.
 - **Single-file install**: `radio_core.dll` is LZ4-compressed, XOR-obfuscated and embedded in `BetterRadio.dll`, extracted to `%TEMP%\BetterRadio\radio_core_<hash>.extra` and loaded with `LoadLibraryW`. Users copy only `BetterRadio.dll` to `Mods`.
 - **Low-overhead WebView2 usage**: starts lazily only for Spotify/login; drops to `MemoryUsageLevel::Low` while paused.

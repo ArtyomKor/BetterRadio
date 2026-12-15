@@ -88,7 +88,7 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): builds `native/`, builds Unity/MSCLoader/PlayMaker stubs from `tests/ReferenceStubs`, compiles the mod against them.
-- **build.yml** (windows-latest): builds native core, packs/embeds it, builds `BetterRadio.dll`, uploads artifact, and attaches it to GitHub Release on `v*` tags. With `GAME_REFS_TOKEN` set, the build uses the real game assemblies from a private references repository (release-ready DLL); without it, the workflow compiles against API stubs for a compile check only and refuses to publish a release.
+- **build.yml** (windows-latest, runs on `v*` tags and manual `workflow_dispatch`): builds native core (Cargo cache shared with `tests.yml`), packs/embeds it, builds `BetterRadio.dll`, uploads artifact, and attaches it to GitHub Release. With `GAME_REFS_TOKEN` set, the build uses the real game assemblies from a private references repository (release-ready DLL); without it, the workflow compiles against API stubs for a compile check only and refuses to publish a release.
 
 ### Automated GitHub release build
 

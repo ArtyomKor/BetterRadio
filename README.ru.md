@@ -88,7 +88,7 @@ CI (`.github/workflows/`):
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
   - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
-- **build.yml** (windows-latest): собирает native-ядро, упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release на тегах `v*`. Если задан `GAME_REFS_TOKEN`, сборка использует реальные DLL игры из приватного репозитория (готовый для игры DLL); без него workflow компилирует против API-заглушек только для проверки компиляции и не публикует релиз.
+- **build.yml** (windows-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): собирает native-ядро (Cargo-кэш общий с `tests.yml`), упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release. Если задан `GAME_REFS_TOKEN`, сборка использует реальные DLL игры из приватного репозитория (готовый для игры DLL); без него workflow компилирует против API-заглушек только для проверки компиляции и не публикует релиз.
 
 ### Автоматическая сборка релиза на GitHub
 

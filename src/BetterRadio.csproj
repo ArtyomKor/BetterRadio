@@ -25,6 +25,10 @@
          fall back to the .NET 3.5 reference assemblies NuGet package restored
          by tests/ReferenceStubs. -->
     <FrameworkPathOverride Condition="'$(FrameworkPathOverride)' == '' And Exists('$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net35\1.0.3\build\.NETFramework\v3.5\mscorlib.dll')">$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net35\1.0.3\build\.NETFramework\v3.5</FrameworkPathOverride>
+    <!-- Game assemblies reference .NET 4.x/Newtonsoft transitively, while the mod
+         only uses their primary API. Skip indirect dependency scanning so CI
+         runners do not reject MSCLoader/PlayMaker with MSB3258/MSB3275. -->
+    <_FindDependencies>false</_FindDependencies>
     <LangVersion>13</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Deterministic>true</Deterministic>

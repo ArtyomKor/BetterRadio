@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust-tests:
     name: Rust tests (native core)
@@ -26,6 +30,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "native -> target"
+          shared-key: "debug-tests"
 
       - name: Check formatting
         run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
@@ -68,6 +73,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "native -> target"
+          shared-key: "release-core"
 
       - name: Build native core
         run: cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib --locked

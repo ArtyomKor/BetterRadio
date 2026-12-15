@@ -2,10 +2,12 @@ name: Build
 
 on:
   push:
-    branches: [ main, master ]
     tags: [ "v*" ]
-  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -51,6 +53,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "native -> target"
+          shared-key: "release-core"
 
       - name: Build native core
         env:

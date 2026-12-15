@@ -68,6 +68,9 @@ namespace BetterRadio
         internal delegate void StationSetGainFn(float gain);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void SetOutputBoostFn(float boost);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
         internal delegate bool StationUrlEnqueueFn(IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist);
 
@@ -132,6 +135,7 @@ namespace BetterRadio
         internal readonly StationSkipFn StationSkip;
         internal readonly StationSetPausedFn StationSetPaused;
         internal readonly StationSetGainFn StationSetGain;
+        internal readonly SetOutputBoostFn SetOutputBoost;
         internal readonly StationUrlEnqueueFn StationUrlEnqueue;
         internal readonly StationUrlEnqueueAtFn StationUrlEnqueueAt;
         internal readonly StationPcmWriteFn StationPcmWrite;
@@ -165,6 +169,7 @@ namespace BetterRadio
             StationSkip = Bind<StationSkipFn>(module, "station_skip");
             StationSetPaused = Bind<StationSetPausedFn>(module, "station_set_paused");
             StationSetGain = Bind<StationSetGainFn>(module, "station_set_gain");
+            SetOutputBoost = Bind<SetOutputBoostFn>(module, "set_output_boost");
             StationUrlEnqueue = Bind<StationUrlEnqueueFn>(module, "station_url_enqueue");
             StationUrlEnqueueAt = Bind<StationUrlEnqueueAtFn>(module, "station_url_enqueue_at");
             StationPcmWrite = Bind<StationPcmWriteFn>(module, "station_pcm_write");

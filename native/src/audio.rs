@@ -488,6 +488,7 @@ const OUTPUT_KNEE: f32 = 0.9;
 // Remote-control state: pause via Ynison and remote gain multiplier [0..2].
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static REMOTE_GAIN_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static OUTPUT_BOOST_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 pub fn set_playback_paused(paused: bool) {
     PAUSED.store(paused, Ordering::SeqCst);
@@ -504,6 +505,22 @@ pub fn set_remote_gain(gain: f32) {
 
 fn remote_gain() -> f32 {
     f32::from_bits(REMOTE_GAIN_BITS.load(Ordering::SeqCst))
+}
+
+fn output_boost() -> f32 {
+    f32::from_bits(OUTPUT_BOOST_BITS.load(Ordering::SeqCst))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn set_output_boost(boost: f32) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let value = if boost.is_finite() {
+            boost.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        OUTPUT_BOOST_BITS.store(value.to_bits(), Ordering::SeqCst);
+    }));
 }
 
 fn apply_output_gain(sample: f32) -> f32 {
@@ -538,7 +555,7 @@ pub extern "C" fn read_audio_buffer(out_data: *mut f32, frames: i32) -> i32 {
             // Пропуск трека: выбрасываем остатки старого трека из кольца
             while state.consumer.try_pop().is_some() {}
         } else if state.playing.load(Ordering::SeqCst) && !PAUSED.load(Ordering::SeqCst) {
-            let gain = remote_gain();
+            let gain = remote_gain() * output_boost();
             while written < total_samples {
                 match state.consumer.try_pop() {
                     Some(sample) => {
@@ -587,6 +604,7 @@ pub fn stop_playback_internal() {
     }
     PAUSED.store(false, Ordering::SeqCst);
     REMOTE_GAIN_BITS.store(0x3f80_0000, Ordering::SeqCst);
+    OUTPUT_BOOST_BITS.store(0x3f80_0000, Ordering::SeqCst);
     clear_playback_info();
     crate::station::clear_backend_state();
     if was_web {

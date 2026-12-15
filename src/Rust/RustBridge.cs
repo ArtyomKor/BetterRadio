@@ -126,6 +126,12 @@ namespace BetterRadio
             Api.StationSetGain(gain);
         }
 
+        /// <summary>Extra output gain multiplier for the current radio (0..2).</summary>
+        public static void SetOutputBoost(float boost)
+        {
+            Api.SetOutputBoost(boost);
+        }
+
         public static bool EnqueueStationTrack(string id, string url, string extension, string title, string artist)
         {
             NativeApi api = Api;

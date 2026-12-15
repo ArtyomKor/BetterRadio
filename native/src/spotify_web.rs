@@ -28,8 +28,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SetForegroundWindow, SetWindowLongPtrW,
-    ShowWindow, ShowWindowAsync, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow,
+    SetWindowLongPtrW, ShowWindow, ShowWindowAsync, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{PCWSTR, w};
 use wry::{
@@ -479,11 +480,23 @@ fn webview_thread_main() -> Result<(), String> {
                         window.set_focusable(true);
                         window.set_visible(true);
                         window.set_focus();
+                        // Keep the game restored (windowed) behind the login
+                        // window instead of leaving it minimized.
+                        if !game_hwnd.0.is_null() {
+                            unsafe {
+                                if IsIconic(game_hwnd).as_bool() {
+                                    let _ = ShowWindowAsync(game_hwnd, SW_SHOWNOACTIVATE);
+                                }
+                            }
+                        }
                     } else {
                         window.set_visible(false);
                         window.set_focusable(false);
                         if !game_hwnd.0.is_null() {
                             unsafe {
+                                if IsIconic(game_hwnd).as_bool() {
+                                    let _ = ShowWindowAsync(game_hwnd, SW_RESTORE);
+                                }
                                 let _ = SetForegroundWindow(game_hwnd);
                             }
                         }
@@ -520,6 +533,9 @@ fn webview_thread_main() -> Result<(), String> {
                 window.set_focusable(false);
                 if !game_hwnd.0.is_null() {
                     unsafe {
+                        if IsIconic(game_hwnd).as_bool() {
+                            let _ = ShowWindowAsync(game_hwnd, SW_RESTORE);
+                        }
                         let _ = SetForegroundWindow(game_hwnd);
                     }
                 }

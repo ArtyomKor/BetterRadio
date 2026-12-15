@@ -31,6 +31,11 @@ namespace BetterRadio
         private DateTime _premiumNextCheckUtc = DateTime.MinValue;
         private bool _webLoginFullscreenSaved;
         private bool _webLoginWasFullscreen;
+        private bool _webLoginRequestedVisible;
+        private bool _webLoginSeenVisible;
+        private int _webLoginPendingAction;
+        private float _webLoginPendingTime;
+        private float _webLoginRequestedAt;
         internal event Action<string> StatusChanged;
 
         public SpotifyStation(Authorization auth, SpotifyPremiumAuth premiumAuth)
@@ -317,16 +322,79 @@ namespace BetterRadio
             if (Context != null) Context.Audio.Stop();
         }
 
+        private void SuspendWebLoginFullscreen()
+        {
+            if (!Screen.fullScreen || _webLoginFullscreenSaved) return;
+            _webLoginWasFullscreen = true;
+            _webLoginFullscreenSaved = true;
+            try { Screen.fullScreen = false; } catch { }
+        }
+
+        private void RestoreWebLoginFullscreen()
+        {
+            _webLoginPendingAction = 0;
+            _webLoginRequestedVisible = false;
+            _webLoginSeenVisible = false;
+            if (!_webLoginFullscreenSaved) return;
+            _webLoginFullscreenSaved = false;
+            bool restore = _webLoginWasFullscreen;
+            _webLoginWasFullscreen = false;
+            if (restore)
+            {
+                try { Screen.fullScreen = true; } catch { }
+            }
+        }
+
+        private void ShowWebLoginNow()
+        {
+            bool shown;
+            try
+            {
+                shown = RustBridge.ToggleSpotifyWindow();
+            }
+            catch
+            {
+                RestoreWebLoginFullscreen();
+                return;
+            }
+            if (shown)
+            {
+                _webLoginRequestedVisible = true;
+                _webLoginSeenVisible = false;
+                _webLoginRequestedAt = Time.time;
+            }
+            else
+            {
+                RestoreWebLoginFullscreen();
+            }
+        }
+
         internal bool ToggleWebLoginWindow()
         {
+            if (_webLoginPendingAction == 1)
+            {
+                RestoreWebLoginFullscreen();
+                return false;
+            }
             bool visible = false;
             try { visible = RustBridge.IsSpotifyWebVisible(); } catch { }
-            if (!visible && Screen.fullScreen)
+            if (!visible && !_webLoginRequestedVisible && _webLoginPendingAction != 2)
             {
-                _webLoginWasFullscreen = true;
-                _webLoginFullscreenSaved = true;
-                try { Screen.fullScreen = false; } catch { }
+                bool wasFullscreen = false;
+                try { wasFullscreen = Screen.fullScreen; } catch { }
+                if (wasFullscreen)
+                {
+                    // Let Unity switch to windowed mode before showing/focusing
+                    // WebView2; otherwise the fullscreen game minimizes.
+                    SuspendWebLoginFullscreen();
+                    _webLoginPendingAction = 1;
+                    _webLoginPendingTime = Time.time + 0.15f;
+                    return true;
+                }
+                ShowWebLoginNow();
+                return _webLoginRequestedVisible;
             }
+
             bool newVisible;
             try
             {
@@ -337,29 +405,54 @@ namespace BetterRadio
                 RestoreWebLoginFullscreen();
                 throw;
             }
-            if (!newVisible) RestoreWebLoginFullscreen();
-            return newVisible;
+            if (newVisible)
+            {
+                _webLoginRequestedVisible = true;
+                _webLoginSeenVisible = true;
+                _webLoginPendingAction = 0;
+                _webLoginRequestedAt = Time.time;
+                return true;
+            }
+            _webLoginRequestedVisible = false;
+            _webLoginSeenVisible = false;
+            _webLoginPendingAction = 2;
+            _webLoginPendingTime = Time.time + 0.1f;
+            return false;
         }
 
-        private void RestoreWebLoginFullscreen()
+        private void TickWebLoginWindow()
         {
-            if (!_webLoginFullscreenSaved) return;
-            _webLoginFullscreenSaved = false;
-            if (_webLoginWasFullscreen)
+            try
             {
-                _webLoginWasFullscreen = false;
-                try { Screen.fullScreen = true; } catch { }
+                if (_webLoginPendingAction == 1 && Time.time >= _webLoginPendingTime)
+                {
+                    _webLoginPendingAction = 0;
+                    ShowWebLoginNow();
+                }
+                else if (_webLoginPendingAction == 2 && Time.time >= _webLoginPendingTime)
+                {
+                    if (!RustBridge.IsSpotifyWebVisible())
+                        RestoreWebLoginFullscreen();
+                    else
+                        _webLoginPendingTime = Time.time + 0.1f;
+                }
+                if (_webLoginRequestedVisible)
+                {
+                    bool visible = RustBridge.IsSpotifyWebVisible();
+                    if (visible)
+                        _webLoginSeenVisible = true;
+                    else if (_webLoginSeenVisible)
+                        RestoreWebLoginFullscreen();
+                    else if (Time.time - _webLoginRequestedAt > 5f)
+                        RestoreWebLoginFullscreen();
+                }
             }
+            catch { }
         }
 
         public override void Tick()
         {
-            try
-            {
-                if (_webLoginFullscreenSaved && !RustBridge.IsSpotifyWebVisible())
-                    RestoreWebLoginFullscreen();
-            }
-            catch { }
+            TickWebLoginWindow();
             if (HasPremiumToken()) StartPremiumCheckIfNeeded(false);
             try
             {

@@ -100,7 +100,7 @@ CI (`.github/workflows/`):
 - **tests.yml**
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
-  - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
+  - `mod-compile-check` (windows-latest): собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs` и компилирует мод против них с `/p:RustCoreEnabled=false` (без сборки Rust).
 - **build.yml** (ubuntu-latest, запускается на тегах `v*` и вручную через `workflow_dispatch`): забирает образ `ghcr.io/<owner>/betterradio-build:<content-hash>` (если такого образа нет — падает с ошибкой, не используя молча устаревший образ), создаёт из него контейнер, копирует текущие исходники в `/work`, собирает внутри контейнера `radio_core.dll` и `BetterRadio.dll`, забирает `BetterRadio.dll` обратно, загружает artifact и прикрепляет его к GitHub Release. Для сборки тега нужны креды Яндекса; `GAME_REFS_TOKEN` не нужен, потому что DLL игры уже внутри образа.
 - **docker.yml** (ubuntu-latest): забирает приватные DLL игры, вшивает их в образ сборки, публикует `:latest` и `:<content-hash>` в GHCR, затем делает smoke-сборку в свежем контейнере из опубликованного образа. Требует `GAME_REFS_TOKEN`.
 

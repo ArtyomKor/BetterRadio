@@ -34,7 +34,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Deterministic>true</Deterministic>
 
-    <!-- Native Rust core (sibling directory in the monorepo) -->
+    <!-- Native Rust core (sibling directory in the monorepo).
+         Set RustCoreEnabled=false for compile-only checks against stubs without
+         building or embedding the native core. -->
+    <RustCoreEnabled Condition="'$(RustCoreEnabled)' == ''">true</RustCoreEnabled>
     <RustCoreProjectDir Condition="'$(RustCoreProjectDir)' == ''">$(MSBuildProjectDirectory)/../native</RustCoreProjectDir>
     <RustCoreDllPath Condition="'$(RustCoreDllPath)' == ''">$(RustCoreProjectDir)/target/x86_64-pc-windows-msvc/release/radio_core.dll</RustCoreDllPath>
     <PackedCorePath>$(MSBuildProjectDirectory)/Resources/radio_core.dat</PackedCorePath>
@@ -130,7 +133,7 @@
     <Compile Include="Rust\NativeApi.cs" />
     <Compile Include="Rust\NativeCoreLoader.cs" />
     <Compile Include="Rust\RustBridge.cs" />
-    <EmbeddedResource Include="Resources\radio_core.dat">
+    <EmbeddedResource Include="Resources\radio_core.dat" Condition="'$(RustCoreEnabled)' == 'true'">
       <LogicalName>BetterRadio.Resources.radio_core.dat</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
@@ -144,7 +147,7 @@
   </Target>
 
   <!-- Validate the native core exists before packing it. -->
-  <Target Name="EnsureRustCore" BeforeTargets="PackRustCore">
+  <Target Name="EnsureRustCore" BeforeTargets="PackRustCore" Condition="'$(RustCoreEnabled)' == 'true'">
     <Error Condition="!Exists('$(RustCoreDllPath)')"
            Text="Rust core not found: $(RustCoreDllPath). Build it first: cargo build --manifest-path native\Cargo.toml --release --target x86_64-pc-windows-msvc --lib" />
   </Target>
@@ -153,6 +156,7 @@
   <Target Name="PackRustCore"
           BeforeTargets="BeforeBuild;PrepareResources;CoreCompile"
           DependsOnTargets="EnsureRustCore"
+          Condition="'$(RustCoreEnabled)' == 'true'"
           Inputs="$(RustCoreDllPath);$(MSBuildProjectDirectory)/Tools/pack_core.ps1"
           Outputs="$(PackedCorePath)">
     <MakeDir Directories="$(MSBuildProjectDirectory)/Resources" />

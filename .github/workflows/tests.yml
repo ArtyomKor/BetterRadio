@@ -10,20 +10,28 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  NUGET_XMLDOC_MODE: skip
+
 jobs:
   rust-tests:
     name: Rust tests (native core)
     runs-on: windows-latest
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
       - name: Cache cargo
@@ -44,13 +52,16 @@ jobs:
   csharp-unit-tests:
     name: C# unit tests (.NET 8)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "8.0.x"
+          cache: true
+          cache-dependency-path: tests/BetterRadio.Tests/BetterRadio.Tests.csproj
 
       - name: Run unit tests
         run: dotnet test tests/BetterRadio.Tests/BetterRadio.Tests.csproj -c Release --nologo
@@ -58,33 +69,26 @@ jobs:
   mod-compile-check:
     name: Mod compile check (Unity/MSCLoader stubs)
     runs-on: windows-latest
+    timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "native -> target"
-          shared-key: "release-core"
-
-      - name: Build native core
-        run: cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib --locked
+      - uses: actions/checkout@v5
 
       - name: Setup .NET (for reference stubs)
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "8.0.x"
+          cache: true
+          cache-dependency-path: |
+            tests/ReferenceStubs/Directory.Build.props
+            tests/ReferenceStubs/UnityEngine/UnityEngine.csproj
+            tests/ReferenceStubs/PlayMaker/PlayMaker.csproj
+            tests/ReferenceStubs/MSCLoader/MSCLoader.csproj
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@v3
 
       - name: Build reference stubs
         run: |
@@ -99,6 +103,6 @@ jobs:
         run: >
           msbuild src/BetterRadio.csproj /p:Configuration=Release
           /p:GameManagedDir="$env:RUNNER_TEMP/game-refs"
-          /p:RustCoreProjectDir="$env:GITHUB_WORKSPACE/native"
+          /p:RustCoreEnabled=false
           /p:OutDir="$env:RUNNER_TEMP/mod-build/"
           /v:minimal

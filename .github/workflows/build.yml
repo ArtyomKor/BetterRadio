@@ -17,8 +17,9 @@ jobs:
   build:
     name: Build release mod (Docker container)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Verify release tag matches mod version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,7 +42,7 @@ jobs:
           echo "IMAGE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -93,7 +94,7 @@ jobs:
           fi
 
       - name: Upload mod artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: BetterRadio-windows-x64
           path: out/BetterRadio.dll
@@ -101,7 +102,7 @@ jobs:
 
       - name: Attach mod to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: out/BetterRadio.dll
           generate_release_notes: true

@@ -100,7 +100,7 @@ CI (`.github/workflows/`):
 - **tests.yml**
   - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
   - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
-  - `mod-compile-check` (windows-latest): builds `native/`, builds Unity/MSCLoader/PlayMaker stubs from `tests/ReferenceStubs`, compiles the mod against them.
+  - `mod-compile-check` (windows-latest): builds Unity/MSCLoader/PlayMaker stubs from `tests/ReferenceStubs` and compiles the mod against them with `/p:RustCoreEnabled=false` (no Rust build needed for compile check).
 - **build.yml** (ubuntu-latest, runs on `v*` tags and manual `workflow_dispatch`): pulls the exact content-tagged build image `ghcr.io/<owner>/betterradio-build:<content-hash>` (fails if it is missing — never silently uses a stale image), creates a container from it, copies the current sources into `/work`, builds `radio_core.dll` and `BetterRadio.dll` inside the container, copies `BetterRadio.dll` back out, uploads the artifact, and attaches it to GitHub Release. A tag build requires the Yandex credentials; `GAME_REFS_TOKEN` is not needed here because the image already contains the game assemblies.
 - **docker.yml** (ubuntu-latest): checks out the private game references, bakes them into the build image, builds and pushes `:latest` and `:<content-hash>` to GHCR, then runs a smoke build in a fresh container created from the pushed image. Requires `GAME_REFS_TOKEN`.
 

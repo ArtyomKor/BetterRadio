@@ -1,0 +1,348 @@
+using System.Collections.Generic;
+using MSCLoader;
+using UnityEngine;
+
+namespace BetterRadio
+{
+    /// <summary>
+    /// Runtime orchestrator: periodically scans car radios, picks the nearest
+    /// radio tuned to one of our bands, starts/stops the native station engine,
+    /// and mirrors playback status into the settings label.
+    /// </summary>
+    public class RadioController : MonoBehaviour
+    {
+        public static SettingsKeybind SkipKeybind;
+
+        private const float ScanIntervalSeconds = 5f;
+        private const float InfoPollIntervalSeconds = 1f;
+        private const float StartRetryDelaySeconds = 5f;
+        private const float SpotifyWebStartRetrySeconds = 5f;
+
+        private Authorization _auth = new Authorization();
+        private readonly List<RadioInstance> _radios = new List<RadioInstance>();
+        private readonly NativeRadioOutput _nativeOutput = new NativeRadioOutput();
+
+        private float _nextScanTime = 0f;
+        private RadioInstance _activeRadio;
+        private string _activeService = "";
+        private float _nextStartAttemptTime = 0f;
+
+        private float _nextInfoPollTime = 0f;
+        private string _lastInfoState = "";
+        private string _lastTitle = "";
+        private string _lastErrorText = "";
+        private string _lastUpdateError = "";
+
+        public static void SkipCurrentTrack()
+        {
+            try
+            {
+                if (RustBridge.SkipCurrentTrack())
+                    ModConsole.Print("[BetterRadio] Пропуск трека...");
+                else
+                    ModConsole.Print("[BetterRadio] Сейчас ничего не играет.");
+            }
+            catch (System.Exception ex)
+            {
+                ModConsole.Error("[BetterRadio] Ошибка пропуска трека: " + ex.Message);
+            }
+        }
+
+        void Start()
+        {
+            ModConsole.Print("[BetterRadio] RadioController запущен.");
+            _auth.LoadTokensFromDisk();
+        }
+
+        void Update()
+        {
+            try
+            {
+                if (SkipKeybind != null && SkipKeybind.GetKeybindDown())
+                    SkipCurrentTrack();
+
+                if (Time.time > _nextScanTime)
+                {
+                    _nextScanTime = Time.time + ScanIntervalSeconds;
+                    bool activeRemoved;
+                    RadioScanner.Scan(_radios, _activeRadio, out activeRemoved);
+                    if (activeRemoved) StopActiveStream();
+                    _nativeOutput.Refresh();
+                }
+
+                UpdateActiveStream();
+                PollPlaybackInfo();
+                _lastUpdateError = "";
+            }
+            catch (System.Exception ex)
+            {
+                string msg = ex.GetType().Name + ": " + ex.Message;
+                if (msg != _lastUpdateError)
+                {
+                    _lastUpdateError = msg;
+                    ModConsole.Error("[BetterRadio] Ошибка в Update: " + msg);
+                }
+            }
+        }
+
+        void LateUpdate()
+        {
+            try { _nativeOutput.Enforce(); }
+            catch { }
+        }
+
+        void OnDestroy()
+        {
+            try { _nativeOutput.EndStream(); } catch { }
+        }
+
+        private bool HasStationAuth(string service)
+        {
+            if (service == RadioBands.ServiceSpotify)
+            {
+                // Plan Z: Spotify работает через официальный веб-плеер в WebView2;
+                // доступ есть, когда пользователь вошёл в него (сохранённые cookies).
+                try { return RustBridge.IsSpotifyWebLoggedIn(); }
+                catch { return false; }
+            }
+            if (service != RadioBands.ServiceYandex) return false;
+            var t = _auth.GetToken(service);
+            if (t == null || string.IsNullOrEmpty(t.AccessToken)) return false;
+            if (_auth.HasValidToken(service)) return true;
+            return !string.IsNullOrEmpty(t.RefreshToken);
+        }
+
+        private float _nextSpotifyWebStartTime = 0f;
+
+        private static float CameraDistanceSqr(RadioInstance radio)
+        {
+            Camera cam = Camera.main;
+            if (cam == null || radio.Root == null) return 0f;
+            return (radio.Root.position - cam.transform.position).sqrMagnitude;
+        }
+
+        private void UpdateActiveStream()
+        {
+            if (_activeRadio != null && _activeRadio.Root == null)
+                StopActiveStream();
+
+            RadioInstance best = null;
+            string bestService = "";
+            float bestDist = float.MaxValue;
+
+            foreach (var radio in _radios)
+            {
+                if (radio == null || radio.TunerFsm == null || radio.Root == null) continue;
+                if (!radio.Root.gameObject.activeInHierarchy) continue;
+
+                float tune = radio.ReadTune();
+                if (tune < 0f) continue;
+
+                if (Mathf.Abs(tune - radio.LastTune) > 0.001f)
+                {
+                    radio.LastTune = tune;
+                    ModConsole.Print($"[BetterRadio] {radio.Root.name} -> {RadioBands.TuneToFrequency(tune):F1} MHz");
+                }
+
+                float volume = radio.ReadVolume();
+                if (volume <= 0.01f) continue;
+
+                float freq = RadioBands.TuneToFrequency(tune);
+                string service = RadioBands.GetServiceForFrequency(freq);
+                if (string.IsNullOrEmpty(service)) continue;
+
+                // Нет токена/входа на станцию — не трогаем штатный звук игры (помехи остаются)
+                if (!HasStationAuth(service))
+                {
+                    if (service == RadioBands.ServiceSpotify && Time.time >= _nextSpotifyWebStartTime)
+                    {
+                        _nextSpotifyWebStartTime = Time.time + SpotifyWebStartRetrySeconds;
+                        try { RustBridge.EnsureSpotifyWeb(); } catch { }
+                    }
+                    continue;
+                }
+
+                float dist = CameraDistanceSqr(radio);
+                if (best == null || dist < bestDist)
+                {
+                    best = radio;
+                    bestService = service;
+                    bestDist = dist;
+                }
+            }
+
+            if (best == null)
+            {
+                if (_activeRadio != null) StopActiveStream();
+                else _nativeOutput.EndStream();
+                return;
+            }
+
+            if (_activeRadio == best && _activeService == bestService)
+            {
+                // Пока станция выбрана — держим поток выведенным через штатный тракт.
+                // Ошибки/буферизация не должны пересоздавать клип и сбрасывать позицию.
+                if (!_nativeOutput.IsStreaming) _nativeOutput.BeginStream();
+                return;
+            }
+
+            if (Time.time < _nextStartAttemptTime) return;
+
+            StopActiveStream();
+
+            if (StartStream(best, bestService))
+            {
+                _activeRadio = best;
+                _activeService = bestService;
+                _nativeOutput.BeginStream();
+            }
+            else
+            {
+                _nextStartAttemptTime = Time.time + StartRetryDelaySeconds;
+            }
+        }
+
+        private bool StartStream(RadioInstance radio, string service)
+        {
+            if (service != RadioBands.ServiceYandex && service != RadioBands.ServiceSpotify)
+                return false;
+
+            bool rustStarted = false;
+
+            if (service == RadioBands.ServiceYandex)
+            {
+                if (!_auth.HasValidToken(service))
+                    _auth.LoadTokensFromDisk();
+
+                if (!_auth.HasValidToken(service))
+                {
+                    string err;
+                    if (!_auth.RefreshTokenIfNeeded(service, out err))
+                    {
+                        ModConsole.Error($"[BetterRadio] Нет валидного токена {service}: {err}");
+                        return false;
+                    }
+                }
+
+                var token = _auth.GetToken(service);
+                if (token == null || string.IsNullOrEmpty(token.AccessToken))
+                {
+                    ModConsole.Error($"[BetterRadio] Нет токена {service}.");
+                    return false;
+                }
+
+                try { rustStarted = RustBridge.StartYandexStation(token.AccessToken); }
+                catch (System.Exception ex)
+                {
+                    ModConsole.Error($"[BetterRadio] Ошибка запуска ядра: {ex.GetType().Name}: {ex.Message}");
+                    return false;
+                }
+            }
+            else
+            {
+                // Plan Z: Spotify через официальный веб-плеер (WebView2)
+                if (!HasStationAuth(service))
+                {
+                    ModConsole.Print("[BetterRadio] Spotify: войдите в веб-плеер (кнопка в настройках).");
+                    return false;
+                }
+                try { rustStarted = RustBridge.StartSpotifyStation(); }
+                catch (System.Exception ex)
+                {
+                    ModConsole.Error($"[BetterRadio] Ошибка запуска Spotify: {ex.GetType().Name}: {ex.Message}");
+                    return false;
+                }
+            }
+
+            if (!rustStarted)
+            {
+                ModConsole.Error($"[BetterRadio] Не удалось запустить поток {service}.");
+                return false;
+            }
+
+            radio.CurrentService = service;
+            NowPlayingUi.CurrentTitle = "";
+            NowPlayingUi.CurrentArtist = "";
+            NowPlayingUi.CurrentStatus = service == RadioBands.ServiceSpotify ? "connecting" : "buffering";
+            _lastInfoState = "";
+            _lastTitle = "";
+            _lastErrorText = "";
+            _nextInfoPollTime = 0f;
+            NowPlayingUi.SetLabel("Сейчас играет: загрузка...");
+
+            ModConsole.Print($"[BetterRadio] Играет {RadioBands.GetStationDisplayName(service)} — {radio.Root.name}");
+            return true;
+        }
+
+        private void StopActiveStream()
+        {
+            _nativeOutput.EndStream();
+
+            if (_activeRadio != null)
+                _activeRadio.CurrentService = "";
+
+            try { RustBridge.StopPlayback(); } catch { }
+
+            _activeRadio = null;
+            _activeService = "";
+            _lastInfoState = "";
+            _lastTitle = "";
+            _lastErrorText = "";
+            NowPlayingUi.Reset();
+        }
+
+        private void PollPlaybackInfo()
+        {
+            if (_activeRadio == null) return;
+            if (Time.time < _nextInfoPollTime) return;
+            _nextInfoPollTime = Time.time + InfoPollIntervalSeconds;
+
+            string json = RustBridge.GetPlaybackInfo();
+            if (string.IsNullOrEmpty(json)) return;
+
+            var d = SimpleJson.ParseObject(json);
+            string state = SimpleJson.GetString(d, "state") ?? "";
+            string err = SimpleJson.GetString(d, "error");
+            string title = SimpleJson.GetString(d, "title") ?? "";
+            string artist = SimpleJson.GetString(d, "artist") ?? "";
+
+            NowPlayingUi.CurrentStatus = state;
+            NowPlayingUi.CurrentTitle = title;
+            NowPlayingUi.CurrentArtist = artist;
+
+            if (state == "error")
+            {
+                string errText = err ?? "неизвестно";
+                if (!string.IsNullOrEmpty(err) && _lastErrorText != errText)
+                {
+                    ModConsole.Error($"[BetterRadio] Ошибка потока: {err}");
+                    _lastErrorText = errText;
+                }
+                NowPlayingUi.SetLabel("Ошибка потока: " + errText);
+                _lastInfoState = "error:" + errText;
+            }
+            else
+            {
+                if (state != _lastInfoState || title != _lastTitle)
+                {
+                    if (state == "playing" && !string.IsNullOrEmpty(title))
+                    {
+                        ModConsole.Print($"[BetterRadio] Сейчас играет: {artist} — {title}");
+                        NowPlayingUi.SetLabel($"Сейчас играет: {artist} — {title}");
+                    }
+                    else if (state == "buffering")
+                    {
+                        NowPlayingUi.SetLabel("Сейчас играет: загрузка...");
+                    }
+                    else if (state == "connecting")
+                    {
+                        NowPlayingUi.SetLabel("Сейчас играет: подключение...");
+                    }
+                }
+                _lastInfoState = state;
+            }
+
+            _lastTitle = title;
+        }
+    }
+}

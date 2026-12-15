@@ -1,0 +1,96 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build mod and native core (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # Optional secret: base64-encoded ZIP with UnityEngine.dll, MSCLoader.dll,
+      # PlayMaker.dll from the game's Managed folder. Without it the build uses
+      # compile-time stubs (artifact is a compile check only, not for in-game use).
+      GAME_REFS_ZIP_BASE64: ${{ secrets.GAME_REFS_ZIP_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "native -> target"
+
+      - name: Build native core
+        env:
+          YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
+          YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
+        run: |
+          if (-not $env:YANDEX_CLIENT_ID -or -not $env:YANDEX_CLIENT_SECRET) {
+            Write-Host "::warning::YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET secrets are not set; Yandex Music login will be disabled in this build."
+          }
+          cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib --locked
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Prepare game references
+        id: refs
+        run: |
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\game-refs" | Out-Null
+          if ($env:GAME_REFS_ZIP_BASE64) {
+            $zip = "$env:RUNNER_TEMP\game-refs.zip"
+            [System.IO.File]::WriteAllBytes($zip, [Convert]::FromBase64String($env:GAME_REFS_ZIP_BASE64))
+            Expand-Archive -Path $zip -DestinationPath "$env:GITHUB_WORKSPACE\game-refs" -Force
+            Copy-Item "$env:GITHUB_WORKSPACE\game-refs\*.dll" "$env:GITHUB_WORKSPACE\game-refs" -Force -ErrorAction SilentlyContinue
+            "refs=real" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "::warning::GAME_REFS_ZIP_BASE64 is not set; building against API stubs (compile check only)."
+            dotnet build tests/ReferenceStubs/PlayMaker/PlayMaker.csproj -c Release --nologo
+            dotnet build tests/ReferenceStubs/MSCLoader/MSCLoader.csproj -c Release --nologo
+            Copy-Item tests/ReferenceStubs/UnityEngine/bin/Release/net35/UnityEngine.dll "$env:GITHUB_WORKSPACE\game-refs"
+            Copy-Item tests/ReferenceStubs/PlayMaker/bin/Release/net35/PlayMaker.dll "$env:GITHUB_WORKSPACE\game-refs"
+            Copy-Item tests/ReferenceStubs/MSCLoader/bin/Release/net35/MSCLoader.dll "$env:GITHUB_WORKSPACE\game-refs"
+            "refs=stub" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Build BetterRadio.dll
+        run: >
+          msbuild src/BetterRadio.csproj /p:Configuration=Release
+          /p:GameManagedDir="$env:GITHUB_WORKSPACE/game-refs"
+          /p:RustCoreProjectDir="$env:GITHUB_WORKSPACE/native"
+          /p:MWCMODSFOLDER=NONE /p:OutDir="$env:GITHUB_WORKSPACE/out/"
+          /v:minimal
+
+      - name: Upload mod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterRadio-windows-x64
+          path: out/BetterRadio.dll
+          if-no-files-found: error
+
+      - name: Attach mod to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && steps.refs.outputs.refs == 'real'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/BetterRadio.dll
+          generate_release_notes: true

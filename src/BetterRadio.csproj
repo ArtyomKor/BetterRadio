@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+
+  <!--
+    BetterRadio — MSCLoader mod for My Summer Car / My Winter Car (Unity 5.0, .NET 3.5).
+    Build requirements:
+      * native core built with cargo (release, target x86_64-pc-windows-msvc, lib)
+      * GameManagedDir pointing at the game's mywintercar_Data\Managed folder
+    Output: bin\Release\BetterRadio.dll (single file; radio_core is embedded as a packed resource).
+  -->
+
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{F21C413B-0F3A-06C7-F82E-B8B4AC1309B3}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>BetterRadio</RootNamespace>
+    <AssemblyName>BetterRadio</AssemblyName>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <FileAlignment>512</FileAlignment>
+    <TargetFrameworkVersion>v3.5</TargetFrameworkVersion>
+    <TargetFrameworkProfile>Unity Full v3.5</TargetFrameworkProfile>
+    <LangVersion>13</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+
+    <!-- Native Rust core (sibling directory in the monorepo) -->
+    <RustCoreProjectDir Condition="'$(RustCoreProjectDir)' == ''">$(MSBuildProjectDirectory)\..\native</RustCoreProjectDir>
+    <RustCoreDllPath>$(RustCoreProjectDir)\target\x86_64-pc-windows-msvc\release\radio_core.dll</RustCoreDllPath>
+    <PackedCorePath>$(MSBuildProjectDirectory)\Resources\radio_core.dat</PackedCorePath>
+
+    <!-- Game references / optional copy destination.
+         Local paths come from an untracked Directory.Build.props, environment variables
+         (MWC_MANAGED_DIR / MWC_MODS_DIR), or CLI properties (/p:GameManagedDir=...). -->
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(MWC_MANAGED_DIR)</GameManagedDir>
+    <MWCMODSFOLDER Condition="'$(MWCMODSFOLDER)' == ''">$(MWC_MODS_DIR)</MWCMODSFOLDER>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameManagedDir)\UnityEngine.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="MSCLoader">
+      <HintPath>$(GameManagedDir)\MSCLoader.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="PlayMaker">
+      <HintPath>$(GameManagedDir)\PlayMaker.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="BetterRadio.cs" />
+    <Compile Include="ModSettingsUi.cs" />
+    <Compile Include="Authorization.cs" />
+    <Compile Include="YandexDeviceAuth.cs" />
+    <Compile Include="SimpleJson.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Radio\RadioBands.cs" />
+    <Compile Include="Radio\RadioInstance.cs" />
+    <Compile Include="Radio\RadioScanner.cs" />
+    <Compile Include="Radio\NativeRadioOutput.cs" />
+    <Compile Include="Radio\NowPlayingUi.cs" />
+    <Compile Include="Radio\RadioStream.cs" />
+    <Compile Include="Radio\RadioController.cs" />
+    <Compile Include="Rust\CorePacker.cs" />
+    <Compile Include="Rust\NativeApi.cs" />
+    <Compile Include="Rust\NativeCoreLoader.cs" />
+    <Compile Include="Rust\RustBridge.cs" />
+    <EmbeddedResource Include="Resources\radio_core.dat">
+      <LogicalName>BetterRadio.Resources.radio_core.dat</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
+  <!-- Validate the native core exists before packing it. -->
+  <Target Name="EnsureRustCore" BeforeTargets="PackRustCore">
+    <Error Condition="!Exists('$(RustCoreDllPath)')"
+           Text="Rust core not found: $(RustCoreDllPath). Build it first: cargo build --manifest-path native\Cargo.toml --release --target x86_64-pc-windows-msvc --lib" />
+  </Target>
+
+  <!-- Compress (LZ4) + obfuscate (XOR) the native core into the embedded resource. -->
+  <Target Name="PackRustCore"
+          BeforeTargets="BeforeBuild;PrepareResources;CoreCompile"
+          DependsOnTargets="EnsureRustCore"
+          Inputs="$(RustCoreDllPath);$(MSBuildProjectDirectory)\Tools\pack_core.ps1"
+          Outputs="$(PackedCorePath)">
+    <MakeDir Directories="$(MSBuildProjectDirectory)\Resources" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Tools\pack_core.ps1&quot; -InputDll &quot;$(RustCoreDllPath)&quot; -OutputFile &quot;$(PackedCorePath)&quot;" />
+  </Target>
+
+  <!-- Copy the single-file mod to the game's Mods folder on local Release builds. -->
+  <Target Name="CopyToMods"
+          AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' And '$(MWCMODSFOLDER)' != '' And '$(MWCMODSFOLDER)' != 'NONE' And Exists('$(MWCMODSFOLDER)')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MWCMODSFOLDER)" />
+    <Delete Files="$(MWCMODSFOLDER)\radio_core.extra" Condition="Exists('$(MWCMODSFOLDER)\radio_core.extra')" />
+    <Message Importance="high" Text="[BetterRadio] Copied $(TargetFileName) to $(MWCMODSFOLDER)" />
+  </Target>
+</Project>

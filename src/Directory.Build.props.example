@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    Copy this file to src/Directory.Build.props (gitignored) and adjust the paths
+    for your machine. Alternatively set the MWC_MANAGED_DIR / MWC_MODS_DIR
+    environment variables or pass /p:GameManagedDir=... /p:MWCMODSFOLDER=...
+    on the msbuild command line.
+  -->
+  <PropertyGroup>
+    <!-- Folder that contains UnityEngine.dll, MSCLoader.dll and PlayMaker.dll. -->
+    <GameManagedDir>C:\PATH\TO\My Winter Car\mywintercar_Data\Managed</GameManagedDir>
+    <!-- Mods folder where Release builds copy BetterRadio.dll (or NONE). -->
+    <MWCMODSFOLDER>C:\PATH\TO\My Winter Car\Mods</MWCMODSFOLDER>
+  </PropertyGroup>
+</Project>

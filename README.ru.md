@@ -1,0 +1,125 @@
+# BetterRadio
+
+[English](README.md) | **Русский**
+
+Внутриигровое радиомод для **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5), добавляющий в автомобильное радио две онлайн-станции:
+
+| Диапазон | Станция | Реализация |
+|----------|---------|------------|
+| **76.0–78.0 МГц** | Яндекс Музыка — «Моя волна» | Android API Яндекс Музыки (OAuth Device Flow), MP3 скачивается и декодируется в Rust через Symphonia |
+| **86.0–88.0 МГц** | Spotify | Официальный веб-плеер Spotify в скрытом окне WebView2; звук захватывается через WASAPI Process Loopback |
+
+Вне этих диапазонов штатное радио (включая атмосферные помехи) работает как в оригинале. На наших частотах PCM подаётся через **штатный радиотракт игры**: поток назначается AudioSource `RADIO/RadioChannels/Static`, поэтому 3D-позиция (`SoundSpeaker`), ручка громкости, фильтры радио и затухание по расстоянию остаются родными. Помехи глушатся только пока станция реально активна; без токена Яндекса или входа в веб-плеер Spotify помехи остаются.
+
+## Возможности
+
+- **Яндекс Музыка** без ограничений Плюса: вход через Device Flow, непрерывные пачки «Моей волны» (все ~5 треков из каждого ответа rotor), защита от повторов по истории из 100 треков, кроссфейд 2 секунды.
+- **Spotify (Plan Z)** через официальный веб-плеер: аккаунт, рекомендации, реклама и Widevine DRM остаются внутри WebView2. Мод внедряет небольшой JS-контроллер (play/pause/next, метаданные) и захватывает только звук дерева процессов WebView2 через Windows WASAPI Process Loopback.
+- **Интеграция со штатным радио**: общий кольцевой буфер на 10 секунд стерео f32; потоковый `AudioClip` (`stream = true`, буфер 4096 фреймов); вывод через штатный `Static` AudioSource и его фильтры.
+- **Установка одним файлом**: `radio_core.dll` сжимается LZ4, обфусцируется XOR и встраивается в `BetterRadio.dll`, при запуске распаковывается в `%TEMP%\BetterRadio\radio_core_<hash>.extra` и загружается через `LoadLibraryW`. В `Mods` нужно копировать только `BetterRadio.dll`.
+- **Экономное использование WebView2**: запускается лениво только для Spotify/входа; на паузе переводится в `MemoryUsageLevel::Low`.
+- **Настройки**: вход в Яндекс, кнопка окна входа Spotify (скрыто по умолчанию, автоматически скрывается после входа), строка «Сейчас играет», одна кнопка **«Пропустить трек»** и переназначаемая клавиша **F6**.
+
+## Требования
+
+- Windows 10 2004+ / Windows 11 x64 (нужен WASAPI process loopback).
+- My Summer Car или My Winter Car с MSCLoader 1.4.2.
+- Microsoft Edge **WebView2 Runtime** (предустановлен в Windows 11) для Spotify.
+- .NET Framework 3.5 (профиль Unity Full) + Visual Studio 2022/2026 / MSBuild для C#-мода.
+- Стабильный Rust (edition 2024, цель `x86_64-pc-windows-msvc`) для `native/`.
+- PowerShell 5+ (входит в Windows) для `pack_core.ps1`.
+- .NET 8 SDK — только для запуска C#-юнит-тестов.
+
+## Сборка
+
+### 1. Локальная конфигурация (один раз)
+
+В репозитории нет локальных путей и учётных данных. Скопируйте игнорируемые git шаблоны и заполните их:
+
+```powershell
+Copy-Item src\Directory.Build.props.example src\Directory.Build.props
+Copy-Item native\.cargo\config.toml.example native\.cargo\config.toml
+```
+
+- `src\Directory.Build.props` — укажите `GameManagedDir` (папка с `UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll`) и `MWCMODSFOLDER` (папка `Mods` игры или `NONE`).
+- `native\.cargo\config.toml` — укажите `YANDEX_CLIENT_ID` и `YANDEX_CLIENT_SECRET` (креды Android-клиента Яндекс Музыки для Device Flow входа и обновления токена). Они встраиваются в `radio_core.dll` на этапе компиляции скриптом `native/build.rs`.
+
+То же можно задать переменными окружения (`MWC_MANAGED_DIR`, `MWC_MODS_DIR`, `YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET`) или свойствами MSBuild (`/p:GameManagedDir=...`, `/p:MWCMODSFOLDER=...`). Без кредов Яндекса проект всё равно собирается и Spotify работает, но вход/обновление токена Яндекса вернёт ошибку `not configured`.
+
+### 2. Сборка native-ядра
+
+```powershell
+cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib
+```
+
+Результат — `native\target\x86_64-pc-windows-msvc\release\radio_core.dll`. Пересобирайте после изменений в `native/` или смены кредов Яндекса.
+
+### 3. Сборка C#-мода
+
+Из корня репозитория в Developer PowerShell для Visual Studio (или полным путём к `MSBuild.exe`):
+
+```powershell
+msbuild src\BetterRadio.csproj /p:Configuration=Release
+```
+
+`PackRustCore` запускает `src\Tools\pack_core.ps1`, LZ4-сжимает и встраивает `radio_core.dll` в `src\Resources\radio_core.dat` (инкрементально), затем собирает `src\bin\Release\BetterRadio.dll`. Таргет `CopyToMods` копирует `BetterRadio.dll` в `MWCMODSFOLDER` (отключить: `/p:MWCMODSFOLDER=NONE`). Пользователю в `Mods` нужен только этот один файл `BetterRadio.dll`.
+
+После `git pull` повторите шаги 2 и 3. Чистый клон собирается так же после шага 1.
+
+Полезные свойства MSBuild:
+
+- `RustCoreProjectDir` — по умолчанию `..\native` относительно `src\`.
+- `GameManagedDir` — папка с `UnityEngine.dll`, `MSCLoader.dll`, `PlayMaker.dll` (из `src\Directory.Build.props`, `MWC_MANAGED_DIR` или CLI).
+- `MWCMODSFOLDER` — папка Mods для копирования (из `src\Directory.Build.props`, `MWC_MODS_DIR` или CLI; укажите `NONE`, чтобы не копировать).
+
+## Тесты
+
+```powershell
+# Rust: 21 тест (кроссфейд, кольцевой буфер, XML/JSON Яндекса, OAuth JSON, статус, FFI, HTTP, IPC, захват)
+cargo test --manifest-path native/Cargo.toml --lib
+
+# C#: 25 тестов (SimpleJson, калибровка/диапазоны RadioBands, LZ4 CorePacker)
+dotnet test tests\BetterRadio.Tests\BetterRadio.Tests.csproj -c Release
+```
+
+CI (`.github/workflows/`):
+
+- **tests.yml**
+  - `rust-tests` (windows-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`;
+  - `csharp-unit-tests` (ubuntu-latest): `dotnet test`;
+  - `mod-compile-check` (windows-latest): собирает `native/`, собирает заглушки Unity/MSCLoader/PlayMaker из `tests/ReferenceStubs`, компилирует мод против них.
+- **build.yml** (windows-latest): собирает native-ядро, упаковывает/встраивает его, собирает `BetterRadio.dll`, загружает artifact и прикрепляет его к GitHub Release на тегах `v*`, когда доступны реальные DLL игры.
+
+Секреты GitHub Actions:
+
+- **`YANDEX_CLIENT_ID`**, **`YANDEX_CLIENT_SECRET`** — креды Android-клиента Яндекс Музыки, передаваемые в сборку native-ядра. Если их нет, workflow всё равно проходит, но предупреждает, что вход в Яндекс в artifact отключён.
+- **`GAME_REFS_ZIP_BASE64`** (опционально) — base64-архив ZIP с `UnityEngine.dll`, `MSCLoader.dll` и `PlayMaker.dll` из игры (не коммитить их). Без секрета сборка использует API-заглушки и даёт artifact только для проверки компиляции.
+
+## Использование
+
+1. Скопируйте `BetterRadio.dll` в `My Winter Car\Mods` (отдельный `radio_core.extra` больше не нужен).
+2. Откройте настройки мода → **«Войти в Яндекс Музыку»**, подтвердите код устройства в браузере.
+3. Для Spotify нажмите **«Окно входа Spotify (показать/скрыть)»**, один раз войдите в официальном веб-плеере; окно автоматически скроется, cookies сохранятся в `%TEMP%\BetterRadio\SpotifyWebView2`.
+4. Настройте радио машины на **76–78 МГц** (Яндекс) или **86–88 МГц** (Spotify).
+5. Пропуск трека — кнопкой в настройках или клавишей **F6** (переназначается в кейбиндах MSCLoader).
+
+## Путь аудиоданных
+
+```
+Яндекс:  api.music.yandex.net → поток чтения → Symphonia f32 PCM → AudioWriter (кроссфейд 2 с)
+         → кольцевой буфер (44100×2×10) → read_audio_buffer → AudioClip PCM callback
+         → штатный Static AudioSource → аудиовыход Unity
+
+Spotify: WebView2 (официальный веб-плеер) → звук дерева процессов WebView2
+         → WASAPI Process Loopback → AudioWriter (direct) → тот же буфер → тот же штатный тракт
+```
+
+Примечания:
+
+- Декодер Яндекса рассчитан на стерео PCM 44.1 кГц (стандарт для MP3-потоков Яндекса).
+- Доступность Spotify зависит от региона/аккаунта Spotify; мод не встраивает и не обходит Widevine DRM.
+- WebView2 — самый лёгкий практичный движок, поддерживающий Spotify с DRM; более лёгкие движки (WebKit/Ultralight/Servo) не поддерживают Widevine.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).

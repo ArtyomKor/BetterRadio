@@ -1,0 +1,98 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust-tests:
+    name: Rust tests (native core)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "native -> target"
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --manifest-path native/Cargo.toml --lib --tests --locked -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --manifest-path native/Cargo.toml --lib --locked
+
+  csharp-unit-tests:
+    name: C# unit tests (.NET 8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run unit tests
+        run: dotnet test tests/BetterRadio.Tests/BetterRadio.Tests.csproj -c Release --nologo
+
+  mod-compile-check:
+    name: Mod compile check (Unity/MSCLoader stubs)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "native -> target"
+
+      - name: Build native core
+        run: cargo build --manifest-path native/Cargo.toml --release --target x86_64-pc-windows-msvc --lib --locked
+
+      - name: Setup .NET (for reference stubs)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build reference stubs
+        run: |
+          dotnet build tests/ReferenceStubs/PlayMaker/PlayMaker.csproj -c Release --nologo
+          dotnet build tests/ReferenceStubs/MSCLoader/MSCLoader.csproj -c Release --nologo
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\game-refs" | Out-Null
+          Copy-Item tests/ReferenceStubs/UnityEngine/bin/Release/net35/UnityEngine.dll "$env:RUNNER_TEMP\game-refs"
+          Copy-Item tests/ReferenceStubs/PlayMaker/bin/Release/net35/PlayMaker.dll "$env:RUNNER_TEMP\game-refs"
+          Copy-Item tests/ReferenceStubs/MSCLoader/bin/Release/net35/MSCLoader.dll "$env:RUNNER_TEMP\game-refs"
+
+      - name: Compile mod against stubs
+        run: >
+          msbuild src/BetterRadio.csproj /p:Configuration=Release
+          /p:GameManagedDir="$env:RUNNER_TEMP/game-refs"
+          /p:RustCoreProjectDir="$env:GITHUB_WORKSPACE/native"
+          /p:OutDir="$env:RUNNER_TEMP/mod-build/"
+          /v:minimal

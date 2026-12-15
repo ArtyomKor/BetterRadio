@@ -1,0 +1,26 @@
+# Visual Studio / build outputs
+.vs/
+bin/
+obj/
+lib/
+out/
+*.user
+*.suo
+*.pdb
+*.mdb
+*.zip
+
+# Rust build cache
+native/target/
+
+# Generated embedded native core (recreated by src/Tools/pack_core.ps1)
+src/Resources/radio_core.dat
+
+# Local machine configuration and secrets (see *.example files)
+/src/Directory.Build.props
+native/.cargo/config.toml
+
+# CI/local scratch directories
+game-refs/
+mod-build/
+stub_build/

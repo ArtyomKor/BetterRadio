@@ -1,0 +1,7 @@
+# Copy to native/.cargo/config.toml (gitignored) and fill in your credentials.
+# The values are embedded into radio_core.dll at compile time (option_env!).
+# They can also be provided as YANDEX_CLIENT_ID / YANDEX_CLIENT_SECRET
+# environment variables (CI uses repository secrets).
+[env]
+YANDEX_CLIENT_ID = "your_client_id"
+YANDEX_CLIENT_SECRET = "your_client_secret"

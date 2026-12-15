@@ -30,7 +30,7 @@
          only uses their primary API. Skip indirect dependency scanning so CI
          runners do not reject MSCLoader/PlayMaker with MSB3258/MSB3275. -->
     <_FindDependencies>false</_FindDependencies>
-    <LangVersion>13</LangVersion>
+    <LangVersion>12</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Deterministic>true</Deterministic>
 

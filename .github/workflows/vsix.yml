@@ -3,6 +3,7 @@ name: Build VSIX template
 on:
   push:
     branches: [ main, master ]
+    tags: [ "v*" ]
     paths:
       - Template/**
       - .github/workflows/vsix.yml
@@ -17,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   vsix:
@@ -50,3 +51,20 @@ jobs:
           name: BetterRadioAddonTemplates-vsix
           path: Template/dist/BetterRadioAddonTemplates.vsix
           if-no-files-found: error
+
+      - name: Attach VSIX to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          for ($i = 0; $i -lt 60; $i++) {
+            gh release view $tag --repo "${{ github.repository }}" *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag "Template/dist/BetterRadioAddonTemplates.vsix" --repo "${{ github.repository }}" --clobber
+              exit $LASTEXITCODE
+            }
+            Start-Sleep -Seconds 10
+          }
+          Write-Error "Release $tag was not created in time"
+          exit 1

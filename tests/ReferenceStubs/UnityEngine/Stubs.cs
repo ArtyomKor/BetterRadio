@@ -98,6 +98,7 @@ namespace UnityEngine
     public static class Mathf
     {
         public static float Abs(float f) { return Math.Abs(f); }
+        public static float Max(float a, float b) { return a > b ? a : b; }
         public static float Clamp01(float f) { return f < 0f ? 0f : (f > 1f ? 1f : f); }
         public static float Clamp(float f, float min, float max) { return f < min ? min : (f > max ? max : f); }
     }
@@ -105,6 +106,7 @@ namespace UnityEngine
     public static class Time
     {
         public static float time { get { return 0f; } }
+        public static float realtimeSinceStartup { get { return 0f; } }
     }
 
     public static class Screen

@@ -274,9 +274,8 @@ pub(crate) fn take_prefetch(url: &str) -> Option<PrefetchedData> {
 fn clear_cached_tracks_internal() {
     let mut guard = cache_lock();
     if let Some(cache) = guard.as_mut() {
-        cache.map.retain(|_, entry| !entry.keep);
-        let remaining: std::collections::HashSet<String> = cache.map.keys().cloned().collect();
-        cache.order.retain(|key| remaining.contains(key));
+        cache.map.clear();
+        cache.order.clear();
     }
 }
 

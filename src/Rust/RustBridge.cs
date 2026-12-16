@@ -221,6 +221,22 @@ namespace BetterRadio
             }
         }
 
+        /// <summary>Downloads and keeps a full playlist track in RAM for reuse.</summary>
+        public static bool CacheTrackUrl(string url, int maxBytes)
+        {
+            NativeApi api = Api;
+            using (var u = new Utf8String(url ?? ""))
+            {
+                return api.CacheUrl(u.Pointer, maxBytes);
+            }
+        }
+
+        /// <summary>Clears persistent (playlist) track cache entries.</summary>
+        public static void ClearCachedTracks()
+        {
+            Api.ClearCachedTracks();
+        }
+
         internal static int WsOpen(string url, string headersJson)
         {
             NativeApi api = Api;

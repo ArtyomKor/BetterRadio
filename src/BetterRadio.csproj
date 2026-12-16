@@ -113,6 +113,7 @@
     <Compile Include="Api\StationDescriptor.cs" />
     <Compile Include="Api\StationSettings.cs" />
     <Compile Include="Api\StationTrack.cs" />
+    <Compile Include="Api\TrackListStation.cs" />
     <Compile Include="Stations\BuiltInStations.cs" />
     <Compile Include="Stations\SpotifyStation.cs" />
     <Compile Include="Stations\YandexStation.cs" />
@@ -131,6 +132,7 @@
     <Compile Include="Radio\RadioStream.cs" />
     <Compile Include="Radio\RadioController.cs" />
     <Compile Include="Radio\StationRegistry.cs" />
+    <Compile Include="Radio\TrackQueueEngine.cs" />
     <Compile Include="Rust\CorePacker.cs" />
     <Compile Include="Rust\NativeApi.cs" />
     <Compile Include="Rust\NativeCoreLoader.cs" />

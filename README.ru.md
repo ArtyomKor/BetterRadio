@@ -90,7 +90,7 @@ docker\build.ps1 -Rebuild
 ## Тесты
 
 ```powershell
-# Rust: 34 теста (буфер/кроссфейд, статус, FFI станций, native HTTP + callback, кэш прогрева URL, WebSocket FFI, Spotify SDK IPC/папка данных, захват + контроль громкости)
+# Rust: 35 тестов (буфер/кроссфейд, статус, FFI станций, native HTTP + callback, кэш прогрева/плейлистов URL, WebSocket FFI, Spotify SDK IPC/папка данных, захват + контроль громкости)
 cargo test --manifest-path native/Cargo.toml --lib
 
 # C#: 42 теста (Json/SimpleJson, CookieJar, таблицы локализации, калибровка/диапазоны RadioBands, StationDescriptor, LZ4 CorePacker)
@@ -177,6 +177,7 @@ Spotify: WebView2 (официальный веб-плеер) → звук дер
 
 - `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` регистрирует станцию во время работы игры (например, в `Mod_OnLoad` другого мода MSCLoader).
 - `RadioStation` описывает станцию (`StationDescriptor`: id, название, короткая надпись на LCD, диапазон автомобильного радио, флаги домашней стереосистемы / портативного радио, порядок в цикле каналов), сообщает `GetAvailability()` и реализует `Start(StationContext)`, `Stop()`, `Skip()` и необязательный `Tick()` (вызывается в главном потоке каждый кадр для всех зарегистрированных станций, даже неактивных — удобно для обновления UI настроек).
+- `TrackListStation` — простой способ делать URL-станции: реализуйте `FetchTracks(int maxTracks)`, возвращая `TrackBatch` до 5 треков `ITrack` (или `StationTrack`); ядро само занимается очередью, прогревом и воспроизведением. Для ограниченного плейлиста задайте `TrackBatch.IsPlaylist` / `PlaylistComplete` — ядро соберёт весь список, закэширует треки в ОЗУ, перемешает и будет зацикливать до остановки станции.
 - `StationContext.Audio` даёт два аудиобэкенда:
   - **очередь URL** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` воспроизводит HTTP(S)-треки (MP3/AAC/OGG/FLAC);
   - **PCM-приёмник** — `StartPcmSink()` + `WritePcm(float[])` принимает чередующиеся стерео-сэмплы 44.1 кГц, которые ваш C#-код генерирует сам.

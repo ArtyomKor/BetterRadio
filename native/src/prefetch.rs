@@ -20,9 +20,11 @@ use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
 use crate::ffi::c_str_to_string;
 
 const DEFAULT_PREFETCH_BYTES: usize = 1024 * 1024;
+const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MIN_PREFETCH_BYTES: usize = 64 * 1024;
 const MAX_PREFETCH_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ENTRIES: usize = 16;
+const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ENTRIES: usize = 64;
 const AUDIO_USER_AGENT: &str = "Yandex-Music-Client/24023621";
 
 pub(crate) struct PrefetchedData {
@@ -35,6 +37,7 @@ struct PrefetchEntry {
     done: AtomicBool,
     complete: AtomicBool,
     error: Mutex<Option<String>>,
+    keep: bool,
 }
 
 struct PrefetchCache {
@@ -138,12 +141,18 @@ fn fetch_prefix(client: &Client, url: &str, limit: usize) -> Result<(Vec<u8>, bo
     }
 }
 
-pub(crate) fn start_prefetch(url: &str, max_bytes: usize) -> bool {
+fn start_prefetch_ex(url: &str, max_bytes: usize, keep: bool) -> bool {
     let url = url.trim();
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return false;
     }
-    let limit = if max_bytes == 0 {
+    let limit = if keep {
+        if max_bytes == 0 {
+            DEFAULT_CACHE_BYTES
+        } else {
+            max_bytes.clamp(MIN_PREFETCH_BYTES, MAX_CACHE_BYTES)
+        }
+    } else if max_bytes == 0 {
         DEFAULT_PREFETCH_BYTES
     } else {
         max_bytes.clamp(MIN_PREFETCH_BYTES, MAX_PREFETCH_BYTES)
@@ -168,6 +177,7 @@ pub(crate) fn start_prefetch(url: &str, max_bytes: usize) -> bool {
         done: AtomicBool::new(false),
         complete: AtomicBool::new(false),
         error: Mutex::new(None),
+        keep,
     });
     cache.map.insert(url.to_string(), entry.clone());
     cache.order.push_back(url.to_string());
@@ -203,13 +213,34 @@ pub(crate) fn start_prefetch(url: &str, max_bytes: usize) -> bool {
     true
 }
 
-/// Removes and waits briefly for the prefetched prefix of `url`.
+pub(crate) fn start_prefetch(url: &str, max_bytes: usize) -> bool {
+    start_prefetch_ex(url, max_bytes, false)
+}
+
+pub(crate) fn start_cache(url: &str, max_bytes: usize) -> bool {
+    start_prefetch_ex(url, max_bytes, true)
+}
+
+fn remove_entry(url: &str) {
+    let mut guard = cache_lock();
+    if let Some(cache) = guard.as_mut() {
+        cache.order.retain(|key| key != url);
+        cache.map.remove(url);
+    }
+}
+
+/// Waits briefly for the prefetched prefix of `url`. Persistent playlist
+/// entries (`keep`) stay in the cache so looped playlists reuse the audio.
 pub(crate) fn take_prefetch(url: &str) -> Option<PrefetchedData> {
     let entry = {
         let mut guard = cache_lock();
         let cache = guard.as_mut()?;
-        cache.order.retain(|key| key != url);
-        cache.map.remove(url)?
+        let entry = cache.map.get(url)?.clone();
+        if !entry.keep {
+            cache.order.retain(|key| key != url);
+            cache.map.remove(url);
+        }
+        entry
     };
     let started = Instant::now();
     while !entry.done.load(Ordering::SeqCst) && started.elapsed() < Duration::from_millis(700) {
@@ -225,6 +256,9 @@ pub(crate) fn take_prefetch(url: &str) -> Option<PrefetchedData> {
         .and_then(|guard| guard.clone())
         .is_some()
     {
+        if entry.keep {
+            remove_entry(url);
+        }
         return None;
     }
     let data = entry.data.lock().ok()?.clone();
@@ -237,6 +271,15 @@ pub(crate) fn take_prefetch(url: &str) -> Option<PrefetchedData> {
     })
 }
 
+fn clear_cached_tracks_internal() {
+    let mut guard = cache_lock();
+    if let Some(cache) = guard.as_mut() {
+        cache.map.retain(|_, entry| !entry.keep);
+        let remaining: std::collections::HashSet<String> = cache.map.keys().cloned().collect();
+        cache.order.retain(|key| remaining.contains(key));
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn prefetch_url(url: *const c_char, max_bytes: i32) -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -245,6 +288,21 @@ pub extern "C" fn prefetch_url(url: *const c_char, max_bytes: i32) -> bool {
         start_prefetch(&url, max_bytes)
     }));
     result.unwrap_or(false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cache_url(url: *const c_char, max_bytes: i32) -> bool {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let url = c_str_to_string(url).unwrap_or_default();
+        let max_bytes = if max_bytes < 0 { 0 } else { max_bytes as usize };
+        start_cache(&url, max_bytes)
+    }));
+    result.unwrap_or(false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn clear_cached_tracks() {
+    let _ = catch_unwind(AssertUnwindSafe(clear_cached_tracks_internal));
 }
 
 #[cfg(test)]
@@ -377,6 +435,7 @@ mod tests {
                     done: AtomicBool::new(true),
                     complete: AtomicBool::new(true),
                     error: Mutex::new(None),
+                    keep: false,
                 });
                 cache.map.insert(url.clone(), entry);
                 cache.order.push_back(url);
@@ -393,6 +452,22 @@ mod tests {
             assert!(cache.map.contains_key(&url));
         }
         let _ = take_prefetch(&url);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn keeps_cached_track_for_playlist_reuse() {
+        clear_cache_for_tests();
+        let payload: Vec<u8> = (0..20_000).map(|i| (i % 251) as u8).collect();
+        let (url, handle) = spawn_server(payload.clone(), ServerMode::Range);
+        assert!(start_cache(&url, 0));
+        let first = take_prefetch(&url).expect("first play");
+        assert!(first.complete);
+        assert_eq!(first.data, payload);
+        let second = take_prefetch(&url).expect("playlist loop");
+        assert_eq!(second.data, payload);
+        clear_cached_tracks_internal();
+        assert!(take_prefetch(&url).is_none());
         handle.join().unwrap();
     }
 }

@@ -90,7 +90,7 @@ Inside CI the image is built and smoke-tested by `.github/workflows/docker.yml`:
 ## Tests
 
 ```powershell
-# Rust: 34 tests (audio buffer/crossfade, status, station FFI, native HTTP + callback, URL prefetch cache, WebSocket FFI, Spotify SDK IPC/data dir, capture + volume guard)
+# Rust: 35 tests (audio buffer/crossfade, status, station FFI, native HTTP + callback, URL prefetch/playlist cache, WebSocket FFI, Spotify SDK IPC/data dir, capture + volume guard)
 cargo test --manifest-path native/Cargo.toml --lib
 
 # C#: 42 tests (Json/SimpleJson, CookieJar, Localization tables, RadioBands calibration/bands, StationDescriptor, LZ4 CorePacker)
@@ -177,6 +177,7 @@ Stations are pluggable modules that third-party mods can add by referencing `Bet
 
 - `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` registers a station at runtime (for example from another MSCLoader mod's `Mod_OnLoad`).
 - `RadioStation` describes the station (`StationDescriptor`: id, name, short LCD name, car frequency band, home-stereo / portable-radio flags, channel order), reports `GetAvailability()`, and implements `Start(StationContext)`, `Stop()`, `Skip()` and optional `Tick()` (called on the main thread every frame for all registered stations, even inactive ones, so modules can update settings UI).
+- `TrackListStation` is the easy way to build URL stations: implement `FetchTracks(int maxTracks)` returning a `TrackBatch` of up to 5 `ITrack` items (or use `StationTrack`); the core handles queueing, prefetching and playback. Set `TrackBatch.IsPlaylist` / `PlaylistComplete` for a bounded playlist — the core collects it, caches all tracks in RAM, shuffles and loops them until the station stops.
 - `StationContext.Audio` provides two audio backends:
   - **URL queue** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` streams HTTP(S) tracks (MP3/AAC/OGG/FLAC).
   - **PCM sink** — `StartPcmSink()` + `WritePcm(float[])` accepts interleaved stereo 44.1 kHz float samples produced by your C# code.

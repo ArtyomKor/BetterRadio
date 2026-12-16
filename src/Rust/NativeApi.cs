@@ -104,6 +104,13 @@ namespace BetterRadio
         internal delegate bool PrefetchUrlFn(IntPtr url, int maxBytes);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool CacheUrlFn(IntPtr url, int maxBytes);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void ClearCachedTracksFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int WsOpenFn(IntPtr url, IntPtr headersJson);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -144,6 +151,8 @@ namespace BetterRadio
         internal readonly HttpRequestFn HttpRequest;
         internal readonly HttpWaitCallbackFn HttpWaitCallback;
         internal readonly PrefetchUrlFn PrefetchUrl;
+        internal readonly CacheUrlFn CacheUrl;
+        internal readonly ClearCachedTracksFn ClearCachedTracks;
         internal readonly WsOpenFn WsOpen;
         internal readonly WsSendFn WsSend;
         internal readonly WsCloseFn WsClose;
@@ -178,6 +187,8 @@ namespace BetterRadio
             HttpRequest = Bind<HttpRequestFn>(module, "http_request");
             HttpWaitCallback = Bind<HttpWaitCallbackFn>(module, "http_wait_callback");
             PrefetchUrl = Bind<PrefetchUrlFn>(module, "prefetch_url");
+            CacheUrl = Bind<CacheUrlFn>(module, "cache_url");
+            ClearCachedTracks = Bind<ClearCachedTracksFn>(module, "clear_cached_tracks");
             WsOpen = Bind<WsOpenFn>(module, "ws_open");
             WsSend = Bind<WsSendFn>(module, "ws_send");
             WsClose = Bind<WsCloseFn>(module, "ws_close");

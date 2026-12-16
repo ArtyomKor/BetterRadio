@@ -1,4 +1,4 @@
-﻿using MSCLoader;
+using MSCLoader;
 using UnityEngine;
 
 namespace BetterRadio
@@ -12,7 +12,7 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "2.0.3";
+        public override string Version => "2.0.4";
         public override string Description
         {
             get

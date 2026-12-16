@@ -4,7 +4,7 @@
 
 <p align="center"><img src="icon.png" width="256" alt="BetterRadio icon"></p>
 
-In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5) that adds two online stations to car radios, home stereo/boomboxes and the portable radio:
+In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5) that adds two online stations to car radios, in-car CD players, home stereo/boomboxes and the portable radio:
 
 | Band | Station | Implementation |
 |------|---------|----------------|
@@ -18,7 +18,7 @@ Outside these bands the vanilla radio (including atmospheric static) is untouche
 - **Yandex Music** without Plus limits: Device Flow login, continuous “My Wave” batches (all ~5 tracks from each rotor response), 100-track recent history deduplication, 2-second crossfade.
 - **Spotify (two modes)**: the legacy mode uses the official web player in WebView2 (cookies login); the Premium mode signs in with OAuth PKCE in the browser, checks the Premium subscription/API market via Spotify Web API, and controls playback with the official Web Playback SDK. Both keep account, recommendations/ads and Widevine DRM inside WebView2 and capture only the WebView2 process tree audio via Windows WASAPI Process Loopback. While playing, the WebView2 mixer volume is temporarily lowered to -80 dB (the float stream is still captured and amplified back in Rust) and restored on stop, so the music is audible only through the car radio.
 - **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); output through the game's `Static` AudioSource and its filters.
-- **Home stereo / boombox & portable radio**: separate `YANDEX` and `SPOTIFY` stations in their channel cycle (the boombox shows them on the LCD; the portable radio keeps its two vanilla channels and inserts `YANDEX`/`SPOTIFY` between them), preserving all vanilla stations and volume knobs.
+- **Home stereo / boombox, in-car CD player & portable radio**: separate `YANDEX` and `SPOTIFY` stations in their channel cycle (the boombox and CD player show them on the LCD; the portable radio keeps its two vanilla channels and inserts `YANDEX`/`SPOTIFY` between them), preserving all vanilla stations and volume knobs.
 - **Single-file install**: `radio_core.dll` is LZ4-compressed, XOR-obfuscated and embedded in `BetterRadio.dll`, extracted to `%TEMP%\BetterRadio\radio_core_<hash>.extra` and loaded with `LoadLibraryW`. Users copy only `BetterRadio.dll` to `Mods`.
 - **Low-overhead WebView2 usage**: starts lazily only for Spotify/login; drops to `MemoryUsageLevel::Low` while paused.
 - **Settings**: Yandex login, Spotify login-window toggle and Spotify Premium browser sign-in, “Now playing” line, one **Skip track** button + rebindable **F6** keybind.
@@ -129,8 +129,8 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 5. Push a version tag:
 
    ```powershell
-   git tag v2.0.3
-   git push origin v2.0.3
+   git tag v2.0.4
+   git push origin v2.0.4
    ```
 
    Before the first release (or after changing `Dockerfile`/`docker/**`/`native/Cargo.*`), run/verify the **Build container image** workflow: it bakes the game DLLs into the content-tagged GHCR image. Then `build.yml` pulls that exact image, creates a container, copies the repository sources into `/work`, compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the baked game DLLs, copies `BetterRadio.dll` out, uploads the artifact, and attaches it to the GitHub Release for the tag. A tag build fails if the content-tagged image or the Yandex credentials are missing.
@@ -140,7 +140,7 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 1. Copy `BetterRadio.dll` to `My Winter Car\Mods` (no separate `radio_core.extra` needed).
 2. Open mod settings → **“Sign in to Yandex Music”** and confirm the device code in the browser.
 3. For Spotify, either press **“Spotify login window (show/hide)”** and log in once in the official web player window (cookies persist in `<game>\BetterRadio\SpotifyWebView2`, migrated automatically from the old temp folder on first start), or use **“Spotify Premium: sign in with browser”** with a Premium account when `SPOTIFY_CLIENT_ID` was set at build time.
-4. Tune the car radio to **76–78 MHz** (Yandex) or **85–87 MHz** (Spotify). On the home stereo/boombox and portable radio, cycle channels with the channel button/knob to reach `YANDEX` and `SPOTIFY`.
+4. Tune the car radio to **76–78 MHz** (Yandex) or **85–87 MHz** (Spotify). On the home stereo/boombox, in-car CD player and portable radio, cycle channels with the channel button/knob to reach `YANDEX` and `SPOTIFY`.
 5. Skip with the settings button or **F6** (rebindable under MSCLoader keybinds).
 
 ## Self-update (MSCLoader built-in)

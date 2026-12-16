@@ -121,6 +121,7 @@
     <Compile Include="Stations\YandexYnison.cs" />
     <Compile Include="Radio\IChannelCycleRadio.cs" />
     <Compile Include="Radio\BoomboxRadio.cs" />
+    <Compile Include="Radio\CdPlayerRadio.cs" />
     <Compile Include="Radio\PortableRadio.cs" />
     <Compile Include="Radio\RadioBands.cs" />
     <Compile Include="Radio\RadioInstance.cs" />

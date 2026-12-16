@@ -29,6 +29,7 @@ namespace BetterRadio
         private readonly List<RadioInstance> _radios = new List<RadioInstance>();
         private readonly List<BoomboxRadio> _boomboxes = new List<BoomboxRadio>();
         private readonly List<PortableRadio> _portables = new List<PortableRadio>();
+        private readonly List<CdPlayerRadio> _cdPlayers = new List<CdPlayerRadio>();
         private readonly NativeRadioOutput _nativeOutput = new NativeRadioOutput();
 
         private float _nextScanTime = 0f;
@@ -153,6 +154,7 @@ namespace BetterRadio
                     RadioScanner.Scan(_radios, _activeRadio, out activeRemoved);
                     ScanBoomboxes();
                     ScanPortables();
+                    ScanCdPlayers();
                     if (activeRemoved) StopActiveStream();
                     _nativeOutput.Refresh();
                 }
@@ -180,6 +182,7 @@ namespace BetterRadio
             {
                 UpdateBoomboxes();
                 UpdatePortables();
+                UpdateCdPlayers();
                 _nativeOutput.Enforce();
             }
             catch { }
@@ -193,7 +196,8 @@ namespace BetterRadio
         {
             if (_stationsWarmedUp || Time.time < _nextWarmupCheck) return;
             _nextWarmupCheck = Time.time + 1f;
-            if (_radios.Count == 0 && _boomboxes.Count == 0 && _portables.Count == 0) return;
+            if (_radios.Count == 0 && _boomboxes.Count == 0 && _portables.Count == 0 &&
+                _cdPlayers.Count == 0) return;
             _stationsWarmedUp = true;
 
             List<RadioStation> stations = StationRegistry.GetAll();
@@ -352,6 +356,59 @@ namespace BetterRadio
                     !string.IsNullOrEmpty(portable.SelectedStationId))
                 {
                     float volume = portable.SettingsVolume;
+                    if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
+                }
+            }
+        }
+
+        private void ScanCdPlayers()
+        {
+            for (int i = _cdPlayers.Count - 1; i >= 0; i--)
+            {
+                if (_cdPlayers[i] == null || _cdPlayers[i].ChangeChannelFsm == null || _cdPlayers[i].Root == null)
+                    _cdPlayers.RemoveAt(i);
+            }
+
+            var allFsms = PlayMakerFSM.FsmList;
+            if (allFsms == null) return;
+
+            foreach (var fsm in allFsms)
+            {
+                if (fsm == null || fsm.gameObject == null) continue;
+                if (fsm.gameObject.hideFlags != HideFlags.None) continue;
+                if (fsm.FsmName != "ChangeChannel") continue;
+
+                bool tracked = false;
+                for (int i = 0; i < _cdPlayers.Count; i++)
+                {
+                    if (_cdPlayers[i].ChangeChannelFsm == fsm) { tracked = true; break; }
+                }
+                if (tracked) continue;
+
+                CdPlayerRadio cd = CdPlayerRadio.TryCreate(fsm);
+                if (cd != null) _cdPlayers.Add(cd);
+            }
+        }
+
+        private void UpdateCdPlayers()
+        {
+            Transform channels = _nativeOutput.ChannelsTransform;
+            IList<RadioStation> cycle = _cdPlayers.Count > 0
+                ? StationRegistry.GetChannelStations(true)
+                : new RadioStation[0];
+            for (int i = _cdPlayers.Count - 1; i >= 0; i--)
+            {
+                CdPlayerRadio cd = _cdPlayers[i];
+                if (cd == null || cd.ChangeChannelFsm == null || cd.Root == null)
+                {
+                    _cdPlayers.RemoveAt(i);
+                    continue;
+                }
+                cd.Tick(channels, cycle);
+                if (ReferenceEquals(cd.Instance, _activeRadio) &&
+                    !string.IsNullOrEmpty(cd.SelectedStationId))
+                {
+                    float volume = cd.SettingsVolume;
                     if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
                 }
             }
@@ -538,11 +595,38 @@ namespace BetterRadio
                 }
             }
 
+            // In-car CD player: stations are cycled like on the home stereo,
+            // sharing RADIO/RadioChannels with the active car.
+            CdPlayerRadio activeCdPlayer = null;
+            for (int i = 0; i < _cdPlayers.Count; i++)
+            {
+                CdPlayerRadio cd = _cdPlayers[i];
+                if (cd == null || string.IsNullOrEmpty(cd.SelectedStationId)) continue;
+                if (channels != null && (cd.Instance == null || cd.Instance.Root == null ||
+                    !BoomboxRadio.IsUnder(channels, cd.Instance.Root))) continue;
+                activeCdPlayer = cd;
+                break;
+            }
+            if (activeCdPlayer != null)
+            {
+                StationAvailability availability;
+                RadioStation station = ResolveSelectedStation(activeCdPlayer, out availability);
+                StationDescriptor descriptor = GetDescriptor(station);
+                if (station != null && descriptor != null && availability == StationAvailability.Available)
+                {
+                    best = activeCdPlayer.Instance;
+                    bestStation = station;
+                    bestStationId = descriptor.Id;
+                    bestDist = 0f;
+                }
+            }
+
             if (best == null)
             {
                 if (_activeRadio != null)
                 {
-                    bool stillOn = !(_activeRadio.IsBoombox || _activeRadio.IsPortable) && _activeRadio.IsPoweredOn();
+                    bool stillOn = !(_activeRadio.IsBoombox || _activeRadio.IsPortable || _activeRadio.IsCdPlayer) &&
+                        _activeRadio.IsPoweredOn();
                     if (stillOn && channels != null && !BoomboxRadio.IsUnder(channels, _activeRadio.Root))
                         stillOn = false;
                     if (!stillOn)

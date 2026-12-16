@@ -17,6 +17,8 @@ namespace BetterRadio
         public bool IsBoombox;
         /// <summary>Портативное радио (предмет radio(itemx)/radio(Clone)).</summary>
         public bool IsPortable;
+        /// <summary>Автомобильный CD-плеер вместо штатной магнитолы.</summary>
+        public bool IsCdPlayer;
 
         /// <summary>
         /// Включено ли радио: PlayMaker FSM ручки громкости/настройки остаётся
@@ -25,7 +27,7 @@ namespace BetterRadio
         /// </summary>
         public bool IsPoweredOn()
         {
-            if (IsBoombox || IsPortable) return true;
+            if (IsBoombox || IsPortable || IsCdPlayer) return true;
             if (TunerFsm == null) return false;
             if (VolumeFsm != null && IsOffState(VolumeFsm.ActiveStateName)) return false;
             if (IsOffState(TunerFsm.ActiveStateName)) return false;

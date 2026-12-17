@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using BetterRadio.Api;
 using MSCLoader;
 using UnityEngine;
 
@@ -5,14 +7,14 @@ namespace BetterRadio
 {
     /// <summary>
     /// MSCLoader entry point for BetterRadio. Settings UI lives in
-    /// <c>ModSettingsUi.cs</c>, runtime radio logic in <c>Radio/RadioController.cs</c>.
+    /// <c>UI/ModSettingsUi.cs</c>, runtime radio logic in <c>Radio/RadioController.cs</c>.
     /// </summary>
     public partial class BetterRadio : Mod
     {
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "2.0.4";
+        public override string Version => "2.1.0";
         public override string Description
         {
             get
@@ -47,10 +49,16 @@ namespace BetterRadio
 
         private void Mod_OnLoad()
         {
+            BetterRadioQuitHook.Ensure();
             BuiltInStations.EnsureRegistered();
+            WarmAllStations();
 
             GameObject radioController = new GameObject("BetterRadioController");
             radioController.AddComponent<RadioController>();
+
+            GameObject uiHost = new GameObject("BetterRadioUi");
+            UnityEngine.Object.DontDestroyOnLoad(uiHost);
+            uiHost.AddComponent<BetterRadioUiHost>();
         }
 
         private void Mod_OnMenuLoad()
@@ -59,7 +67,9 @@ namespace BetterRadio
             {
                 // Pre-initialize the hidden Spotify WebView2 while the game scene
                 // is not loaded yet, so it cannot interrupt in-game input/camera.
+                BetterRadioQuitHook.Ensure();
                 BuiltInStations.EnsureRegistered();
+                WarmAllStations();
                 Authorization auth = new Authorization();
                 auth.LoadTokensFromDisk();
                 bool hasPremiumToken = auth.GetToken("spotify") != null && SpotifyPremiumAuth.IsConfigured;
@@ -67,6 +77,21 @@ namespace BetterRadio
                     RustBridge.EnsureSpotifyWeb();
             }
             catch { }
+        }
+
+        private static void WarmAllStations()
+        {
+            List<RadioStation> stations = StationRegistry.GetAll();
+            for (int i = 0; i < stations.Count; i++)
+            {
+                try
+                {
+                    if (stations[i] != null) stations[i].WarmUp();
+                }
+                catch
+                {
+                }
+            }
         }
     }
 }

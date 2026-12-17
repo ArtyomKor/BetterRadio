@@ -2,6 +2,8 @@ using System;
 
 namespace BetterRadio.Api
 {
+    // Managed per-station now-playing/status state lives in C#; the native core
+    // owns only transport/decoder events.
     /// <summary>
     /// Audio helpers for a station module. Third-party modules normally use
     /// either the URL queue (let Rust stream and decode HTTP audio tracks) or
@@ -9,6 +11,13 @@ namespace BetterRadio.Api
     /// </summary>
     public sealed class StationAudio
     {
+        private readonly object _statusLock = new object();
+        private bool _hasManagedStatus;
+        private string _managedState = "idle";
+        private string _managedTitle = "";
+        private string _managedArtist = "";
+        private string _managedError = "";
+
         internal StationAudio() { }
 
         /// <summary>Starts a URL-queue station. Feed it with EnqueueTrack().</summary>
@@ -17,10 +26,10 @@ namespace BetterRadio.Api
             return RustBridge.StartStation("url", null);
         }
 
-        /// <summary>Adds a track to the URL queue.</summary>
+        /// <summary>Adds a track to the URL queue, starting at its StartOffsetMs if set.</summary>
         public bool EnqueueTrack(StationTrack track)
         {
-            return EnqueueTrack(track, 0);
+            return EnqueueTrack(track, track != null ? track.StartOffsetMs : 0);
         }
 
         /// <summary>
@@ -30,6 +39,9 @@ namespace BetterRadio.Api
         public bool EnqueueTrack(StationTrack track, long startOffsetMs)
         {
             if (track == null || string.IsNullOrEmpty(track.Url)) return false;
+            if (startOffsetMs <= 0 && track.StartOffsetMs > 0)
+                startOffsetMs = track.StartOffsetMs;
+            string headersJson = TrackHeaders.ToJson(track);
             if (startOffsetMs <= 0)
             {
                 return RustBridge.EnqueueStationTrack(
@@ -37,7 +49,8 @@ namespace BetterRadio.Api
                     track.Url,
                     track.Extension ?? "",
                     track.Title ?? "",
-                    track.Artist ?? "");
+                    track.Artist ?? "",
+                    headersJson);
             }
             return RustBridge.EnqueueStationTrackAt(
                 track.Id ?? "",
@@ -45,6 +58,7 @@ namespace BetterRadio.Api
                 track.Extension ?? "",
                 track.Title ?? "",
                 track.Artist ?? "",
+                headersJson,
                 startOffsetMs);
         }
 
@@ -54,7 +68,7 @@ namespace BetterRadio.Api
         /// </summary>
         public bool PrefetchTrack(StationTrack track, int maxBytes)
         {
-            return track != null && Http.Prefetch(track.Url, maxBytes);
+            return track != null && Http.Prefetch(track.Url, maxBytes, track.Headers);
         }
 
         /// <summary>Prefetches the default prefix (1 MiB) of an upcoming track.</summary>
@@ -124,7 +138,39 @@ namespace BetterRadio.Api
 
         internal void SetStatus(string state, string title, string artist, string error)
         {
-            RustBridge.SetStationStatus(state, title, artist, error);
+            lock (_statusLock)
+            {
+                _hasManagedStatus = true;
+                _managedState = string.IsNullOrEmpty(state) ? "idle" : state;
+                _managedTitle = title ?? "";
+                _managedArtist = artist ?? "";
+                _managedError = error ?? "";
+            }
+        }
+
+        internal bool TryGetManagedStatus(
+            out string state, out string title, out string artist, out string error)
+        {
+            lock (_statusLock)
+            {
+                state = _managedState;
+                title = _managedTitle;
+                artist = _managedArtist;
+                error = _managedError;
+                return _hasManagedStatus;
+            }
+        }
+
+        internal void ClearManagedStatus()
+        {
+            lock (_statusLock)
+            {
+                _hasManagedStatus = false;
+                _managedState = "idle";
+                _managedTitle = "";
+                _managedArtist = "";
+                _managedError = "";
+            }
         }
     }
 }

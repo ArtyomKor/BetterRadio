@@ -26,10 +26,21 @@ namespace HutongGames.PlayMaker
 
     public class FsmVariables
     {
+        public static FsmVariables GlobalVariables { get { return new FsmVariables(); } }
         public FsmFloat GetFsmFloat(string name) { return null; }
         public FsmInt GetFsmInt(string name) { return null; }
         public FsmBool GetFsmBool(string name) { return null; }
         public FsmGameObject GetFsmGameObject(string name) { return null; }
+        public FsmFloat FindFsmFloat(string name) { return null; }
+        public FsmInt FindFsmInt(string name) { return null; }
+        public FsmBool FindFsmBool(string name) { return null; }
+        public FsmGameObject FindFsmGameObject(string name) { return null; }
+    }
+
+    public class PlayMakerGUI : MonoBehaviour
+    {
+        public static bool LockCursor { get; set; }
+        public static bool HideCursor { get; set; }
     }
 
     public class PlayMakerFSM : MonoBehaviour

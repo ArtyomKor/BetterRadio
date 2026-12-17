@@ -68,7 +68,7 @@ namespace BetterRadio
                 {
                     HttpCallbackResult callback = Http.WaitCallback(8766, 300000);
                     if (!callback.Ok) { SetMessage(callback.Error); return; }
-                    Dictionary<string, string> query = ParseQuery(callback.Query);
+                    Dictionary<string, string> query = Http.ParseQuery(callback.Query);
                     string code, returnedState, error;
                     query.TryGetValue("code", out code);
                     query.TryGetValue("state", out returnedState);
@@ -128,29 +128,6 @@ namespace BetterRadio
             return auth.GetAccessToken("spotify");
         }
 
-        private static Dictionary<string, string> ParseQuery(string query)
-        {
-            var result = new Dictionary<string, string>();
-            if (string.IsNullOrEmpty(query)) return result;
-            string[] pairs = query.Split('&');
-            for (int i = 0; i < pairs.Length; i++)
-            {
-                string pair = pairs[i];
-                if (pair.Length == 0) continue;
-                int eq = pair.IndexOf('=');
-                string key = eq >= 0 ? pair.Substring(0, eq) : pair;
-                string value = eq >= 0 ? pair.Substring(eq + 1) : "";
-                try
-                {
-                    key = Uri.UnescapeDataString(key.Replace('+', ' '));
-                    value = Uri.UnescapeDataString(value.Replace('+', ' '));
-                }
-                catch { }
-                result[key] = value;
-            }
-            return result;
-        }
-
         private static string RandomUrlSafe(int count)
         {
             byte[] bytes = new byte[count];
@@ -176,21 +153,14 @@ namespace BetterRadio
             return new Dictionary<string, string> { { "Authorization", "Bearer " + token } };
         }
 
-        public static HttpResponse Get(string token, string url)
+        private static HttpResponse Get(string token, string url)
         {
             return Http.Get(url, AuthHeaders(token), 15000);
         }
 
-        public static HttpResponse Put(string token, string url, string jsonBody)
+        private static HttpResponse Put(string token, string url, string jsonBody)
         {
             return Http.Request("PUT", url, jsonBody ?? "", "application/json", AuthHeaders(token), 15000);
-        }
-
-        public static bool IsPremium(string token, out string error)
-        {
-            bool premium;
-            bool market;
-            return CheckPremiumAndMarket(token, out premium, out market, out error);
         }
 
         /// <summary>

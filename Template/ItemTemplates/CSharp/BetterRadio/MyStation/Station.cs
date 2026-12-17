@@ -4,7 +4,8 @@ namespace $rootnamespace$
 {
     /// <summary>
     /// Example track-list station. Implement FetchTracks to return batches of
-    /// tracks; the core handles playback, prefetch and queueing.
+    /// tracks; the core preloads the first batch at world load, replenishes it
+    /// as songs play, and handles playback, prefetch and queueing.
     /// </summary>
     public sealed class $safeitemname$ : TrackListStation
     {

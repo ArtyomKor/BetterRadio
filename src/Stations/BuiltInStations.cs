@@ -15,6 +15,7 @@ namespace BetterRadio
                 if (_registered) return;
                 _registered = true;
                 BetterRadioApi.RegisterModule(new YandexStationModule());
+                BetterRadioApi.RegisterModule(new YouTubeStationModule());
                 BetterRadioApi.RegisterModule(new SpotifyStationModule());
             }
         }

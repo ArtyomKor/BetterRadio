@@ -12,6 +12,8 @@ use crate::types::TrackInfo;
 #[derive(Serialize)]
 struct PlaybackInfoOut<'a> {
     state: &'a str,
+    paused: bool,
+    gain: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,15 +67,21 @@ pub extern "C" fn get_playback_info() -> *mut c_char {
         let json = if let Some(info) = guard.as_ref() {
             serde_json::to_string(&PlaybackInfoOut {
                 state: &info.state,
+                paused: crate::audio::is_playback_paused(),
+                gain: crate::audio::remote_gain(),
                 error: info.error.as_deref(),
                 track_id: info.track_id.as_deref(),
                 title: info.title.as_deref(),
                 artist: info.artist.as_deref(),
             })
         } else {
-            Ok("{\"state\":\"idle\"}".to_string())
+            Ok(format!(
+                "{{\"state\":\"idle\",\"paused\":{},\"gain\":{}}}",
+                crate::audio::is_playback_paused(),
+                crate::audio::remote_gain()
+            ))
         };
-        json.unwrap_or_else(|_| "{\"state\":\"idle\"}".to_string())
+        json.unwrap_or_else(|_| "{\"state\":\"idle\",\"paused\":false,\"gain\":1.0}".to_string())
     }));
     to_c_string(result.unwrap_or_else(|_| "{\"state\":\"idle\"}".to_string()))
 }
@@ -89,8 +97,6 @@ mod tests {
             id: "42".to_string(),
             title: "Title".to_string(),
             artist: "Artist".to_string(),
-            url: String::new(),
-            extension: "",
         };
         set_playback_info("playing", None, Some(&track));
 
@@ -111,11 +117,16 @@ mod tests {
         assert_eq!(value["state"], "error");
         assert_eq!(value["error"], "boom");
         assert!(value.get("title").is_none());
+        assert_eq!(value["paused"], false);
+        assert_eq!(value["gain"], 1.0);
 
         clear_playback_info();
         let ptr = get_playback_info();
         let text = unsafe { CStr::from_ptr(ptr).to_str().unwrap().to_string() };
         crate::ffi::free_rust_string(ptr);
-        assert_eq!(text, "{\"state\":\"idle\"}");
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["state"], "idle");
+        assert_eq!(value["paused"], false);
+        assert_eq!(value["gain"], 1.0);
     }
 }

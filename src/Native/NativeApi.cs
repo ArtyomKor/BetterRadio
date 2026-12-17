@@ -48,6 +48,17 @@ namespace BetterRadio
         internal delegate IntPtr SpotifySdkDeviceIdFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool SpotifyWebSetUserDataDirFn(IntPtr dir);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool SpotifyWebSkipNextFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void SpotifyWebNotifyPauseFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void FreeRustStringFn(IntPtr value);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -68,21 +79,17 @@ namespace BetterRadio
         internal delegate void StationSetGainFn(float gain);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate void SetOutputBoostFn(float boost);
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal delegate bool StationUrlEnqueueFn(
+            IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist, IntPtr headersJson);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
-        internal delegate bool StationUrlEnqueueFn(IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        [return: MarshalAs(UnmanagedType.I1)]
-        internal delegate bool StationUrlEnqueueAtFn(IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist, long startMs);
+        internal delegate bool StationUrlEnqueueAtFn(
+            IntPtr id, IntPtr url, IntPtr extension, IntPtr title, IntPtr artist, IntPtr headersJson, long startMs);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int StationPcmWriteFn(IntPtr data, int samples);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate void StationSetStatusFn(IntPtr state, IntPtr title, IntPtr artist, IntPtr error);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int StationUrlPendingFn();
@@ -97,15 +104,22 @@ namespace BetterRadio
             int timeoutMs);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate IntPtr HttpWaitCallbackFn(int port, int timeoutMs);
+        internal delegate long HttpStreamOpenFn(
+            IntPtr method, IntPtr url, IntPtr headersJson, IntPtr body, IntPtr contentType, int timeoutMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate IntPtr HttpStreamReadFn(long handle, int timeoutMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void HttpStreamCloseFn(long handle);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
-        internal delegate bool PrefetchUrlFn(IntPtr url, int maxBytes);
+        internal delegate bool PrefetchUrlFn(IntPtr url, int maxBytes, IntPtr headersJson);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
-        internal delegate bool CacheUrlFn(IntPtr url, int maxBytes);
+        internal delegate bool CacheUrlFn(IntPtr url, int maxBytes, IntPtr headersJson);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void ClearCachedTracksFn();
@@ -136,20 +150,23 @@ namespace BetterRadio
         internal readonly SpotifyWebVisibleFn SpotifyWebVisible;
         internal readonly SpotifyWebStartFn SpotifyWebStart;
         internal readonly SpotifySdkDeviceIdFn SpotifySdkDeviceId;
+        internal readonly SpotifyWebSetUserDataDirFn SpotifyWebSetUserDataDir;
+        internal readonly SpotifyWebSkipNextFn SpotifyWebSkipNext;
+        internal readonly SpotifyWebNotifyPauseFn SpotifyWebNotifyPause;
         internal readonly FreeRustStringFn FreeRustString;
         internal readonly StationStartFn StationStart;
         internal readonly StationStopFn StationStop;
         internal readonly StationSkipFn StationSkip;
         internal readonly StationSetPausedFn StationSetPaused;
         internal readonly StationSetGainFn StationSetGain;
-        internal readonly SetOutputBoostFn SetOutputBoost;
         internal readonly StationUrlEnqueueFn StationUrlEnqueue;
         internal readonly StationUrlEnqueueAtFn StationUrlEnqueueAt;
         internal readonly StationPcmWriteFn StationPcmWrite;
-        internal readonly StationSetStatusFn StationSetStatus;
         internal readonly StationUrlPendingFn StationUrlPending;
         internal readonly HttpRequestFn HttpRequest;
-        internal readonly HttpWaitCallbackFn HttpWaitCallback;
+        internal readonly HttpStreamOpenFn HttpStreamOpen;
+        internal readonly HttpStreamReadFn HttpStreamRead;
+        internal readonly HttpStreamCloseFn HttpStreamClose;
         internal readonly PrefetchUrlFn PrefetchUrl;
         internal readonly CacheUrlFn CacheUrl;
         internal readonly ClearCachedTracksFn ClearCachedTracks;
@@ -172,20 +189,23 @@ namespace BetterRadio
             SpotifyWebVisible = Bind<SpotifyWebVisibleFn>(module, "spotify_web_visible");
             SpotifyWebStart = Bind<SpotifyWebStartFn>(module, "spotify_web_start");
             SpotifySdkDeviceId = Bind<SpotifySdkDeviceIdFn>(module, "spotify_web_sdk_device_id");
+            SpotifyWebSetUserDataDir = Bind<SpotifyWebSetUserDataDirFn>(module, "spotify_web_set_user_data_dir");
+            SpotifyWebSkipNext = Bind<SpotifyWebSkipNextFn>(module, "spotify_web_skip_next");
+            SpotifyWebNotifyPause = Bind<SpotifyWebNotifyPauseFn>(module, "spotify_web_notify_pause");
             FreeRustString = Bind<FreeRustStringFn>(module, "free_rust_string");
             StationStart = Bind<StationStartFn>(module, "station_start");
             StationStop = Bind<StationStopFn>(module, "station_stop");
             StationSkip = Bind<StationSkipFn>(module, "station_skip");
             StationSetPaused = Bind<StationSetPausedFn>(module, "station_set_paused");
             StationSetGain = Bind<StationSetGainFn>(module, "station_set_gain");
-            SetOutputBoost = Bind<SetOutputBoostFn>(module, "set_output_boost");
             StationUrlEnqueue = Bind<StationUrlEnqueueFn>(module, "station_url_enqueue");
             StationUrlEnqueueAt = Bind<StationUrlEnqueueAtFn>(module, "station_url_enqueue_at");
             StationPcmWrite = Bind<StationPcmWriteFn>(module, "station_pcm_write");
-            StationSetStatus = Bind<StationSetStatusFn>(module, "station_set_status");
             StationUrlPending = Bind<StationUrlPendingFn>(module, "station_url_pending");
             HttpRequest = Bind<HttpRequestFn>(module, "http_request");
-            HttpWaitCallback = Bind<HttpWaitCallbackFn>(module, "http_wait_callback");
+            HttpStreamOpen = Bind<HttpStreamOpenFn>(module, "http_stream_open");
+            HttpStreamRead = Bind<HttpStreamReadFn>(module, "http_stream_read");
+            HttpStreamClose = Bind<HttpStreamCloseFn>(module, "http_stream_close");
             PrefetchUrl = Bind<PrefetchUrlFn>(module, "prefetch_url");
             CacheUrl = Bind<CacheUrlFn>(module, "cache_url");
             ClearCachedTracks = Bind<ClearCachedTracksFn>(module, "clear_cached_tracks");

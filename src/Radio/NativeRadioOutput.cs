@@ -26,6 +26,7 @@ namespace BetterRadio
         private float _origStaticVolume;
         private float _origStaticMinDistance;
         private float _origStaticMaxDistance;
+        private float _origStaticSpatialBlend;
 
         private AudioClip _origStaticClip;
         private bool _origStaticLoop;
@@ -36,6 +37,9 @@ namespace BetterRadio
         {
             public AudioSource Source;
             public bool WasPlaying;
+            public bool Enabled;
+            public bool Mute;
+            public float Volume;
         }
         private readonly List<SavedSource> _others = new List<SavedSource>();
 
@@ -53,23 +57,6 @@ namespace BetterRadio
         {
             if (_static == null) return;
             _static.volume = Mathf.Clamp01(volume);
-        }
-
-        public void SetOutputBoost(float boost)
-        {
-            try { RustBridge.SetOutputBoost(boost); } catch { }
-        }
-
-        /// <summary>
-        /// Scales 3D attenuation distances of the stream source relative to its
-        /// original values (used to match the boombox's wider vanilla range).
-        /// </summary>
-        public void SetSpatialScale(float scale)
-        {
-            if (!_streaming || _static == null) return;
-            float factor = Mathf.Max(0.01f, scale);
-            _static.minDistance = _origStaticMinDistance * factor;
-            _static.maxDistance = _origStaticMaxDistance * factor;
         }
 
         /// <summary>Применяет ручку Bass домашней системы к фильтру нашего потока.</summary>
@@ -121,13 +108,31 @@ namespace BetterRadio
             _origStaticVolume = _static.volume;
             _origStaticMinDistance = _static.minDistance;
             _origStaticMaxDistance = _static.maxDistance;
-            SetOutputBoost(1f);
+            _origStaticSpatialBlend = _static.spatialBlend;
             _savedHighPassState = _staticHighPass != null;
             if (_staticHighPass != null)
             {
                 _origHighPassEnabled = _staticHighPass.enabled;
                 _origHighPassCutoff = _staticHighPass.cutoffFrequency;
             }
+
+            // Vanilla stations play through Channel1/Folk; copy their 3D range
+            // and spatial mix so our stream is as loud/far-reaching as them.
+            AudioSource reference = PickVanillaReference();
+            float minDistance = _origStaticMinDistance > 0f ? _origStaticMinDistance * 1.25f : 0f;
+            float maxDistance = _origStaticMaxDistance > 0f ? _origStaticMaxDistance * 1.25f : 0f;
+            if (reference != null)
+            {
+                if (reference.minDistance > 0f)
+                    minDistance = Mathf.Max(minDistance, reference.minDistance);
+                if (reference.maxDistance > 0f)
+                    maxDistance = Mathf.Max(maxDistance, reference.maxDistance);
+                _static.spatialBlend = reference.spatialBlend;
+            }
+            if (minDistance <= 0f) minDistance = 1f;
+            if (maxDistance <= minDistance) maxDistance = minDistance * 25f;
+            _static.minDistance = minDistance;
+            _static.maxDistance = maxDistance;
 
             _others.Clear();
             SaveAndDisable(_channel1);
@@ -148,13 +153,32 @@ namespace BetterRadio
             _streaming = true;
         }
 
+        private AudioSource PickVanillaReference()
+        {
+            AudioSource a = _channel1;
+            AudioSource b = _folk;
+            if (a == null) return b;
+            if (b == null) return a;
+            if (b.maxDistance > a.maxDistance) return b;
+            if (b.maxDistance == a.maxDistance && b.volume > a.volume) return b;
+            return a;
+        }
+
         private void SaveAndDisable(AudioSource src)
         {
             if (src == null) return;
-            _others.Add(new SavedSource { Source = src, WasPlaying = src.isPlaying });
+            _others.Add(new SavedSource
+            {
+                Source = src,
+                WasPlaying = src.isPlaying,
+                Enabled = src.enabled,
+                Mute = src.mute,
+                Volume = src.volume
+            });
+            // Keep the component enabled (the game FSM tries to Play it), but
+            // silence it completely so it cannot overlap our stream.
             src.mute = true;
             src.volume = 0f;
-            src.enabled = false;
         }
 
         /// <summary>Вызывается каждый LateUpdate, пока поток активен.</summary>
@@ -182,10 +206,12 @@ namespace BetterRadio
                 catch { }
             }
 
-            // Не даём игре включить/озвучить другие штатные каналы
+            // Не даём игре озвучить другие штатные каналы
             foreach (var o in _others)
             {
-                if (o.Source != null && o.Source.enabled) o.Source.enabled = false;
+                if (o.Source == null) continue;
+                if (!o.Source.mute) o.Source.mute = true;
+                if (o.Source.volume > 0f) o.Source.volume = 0f;
             }
 
             if (!_static.isPlaying && RadioStream.IsPlaying)
@@ -200,7 +226,6 @@ namespace BetterRadio
             _streaming = false;
 
             RadioStream.EndPlayback();
-            SetOutputBoost(1f);
 
             if (_savedHighPassState && _staticHighPass != null)
             {
@@ -218,6 +243,7 @@ namespace BetterRadio
                 _static.volume = _origStaticVolume;
                 _static.minDistance = _origStaticMinDistance;
                 _static.maxDistance = _origStaticMaxDistance;
+                _static.spatialBlend = _origStaticSpatialBlend;
                 _static.enabled = true;
                 _static.mute = false;
                 if (_origStaticClip != null && _origStaticWasPlaying && _static.gameObject.activeInHierarchy)
@@ -230,9 +256,10 @@ namespace BetterRadio
             {
                 var src = o.Source;
                 if (src == null) continue;
-                src.enabled = true;
-                src.mute = false;
-                if (o.WasPlaying && src.clip != null && !src.isPlaying && src.gameObject.activeInHierarchy)
+                src.enabled = o.Enabled;
+                src.mute = o.Mute;
+                src.volume = o.Volume;
+                if (o.WasPlaying && src.enabled && src.clip != null && !src.isPlaying && src.gameObject.activeInHierarchy)
                 {
                     try { src.Play(); } catch { }
                 }

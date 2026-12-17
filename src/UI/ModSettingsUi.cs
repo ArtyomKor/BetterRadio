@@ -24,6 +24,14 @@ namespace BetterRadio
 
             skipKeybind = Keybind.Add("BetterRadioSkipTrack", Localization.Get("settings_skip_track"), KeyCode.F6);
             RadioController.SkipKeybind = skipKeybind;
+
+            BetterRadioUiHost.WindowKeybind = Keybind.Add(
+                "BetterRadioWindow",
+                Localization.IsRussian ? "Окно BetterRadio" : "BetterRadio window",
+                KeyCode.F8);
+            Settings.AddButton(
+                Localization.IsRussian ? "Открыть окно BetterRadio (F8)" : "Open BetterRadio window (F8)",
+                () => BetterRadioWindow.Toggle());
         }
     }
 }

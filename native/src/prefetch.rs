@@ -1,10 +1,11 @@
 //! Background prefetch cache for URL-queue tracks.
 //!
-//! Stations can call `prefetch_url(url, max_bytes)` ahead of playback. The
-//! prefetch downloads the beginning (or the whole file if it is small) with an
-//! HTTP Range request. When the URL is later decoded, `decode_url_to_writer`
-//! consumes the cached prefix and requests only the remaining bytes, which
-//! hides connection/TLS/first-byte latency when switching tracks.
+//! Stations can call `prefetch_url(url, max_bytes, headers_json)` ahead of
+//! playback. The prefetch downloads the beginning (or the whole file if it is
+//! small) with an HTTP Range request using the per-track request headers. When
+//! the URL is later decoded, `decode_url_to_writer` consumes the cached prefix
+//! and requests only the remaining bytes, which hides connection/TLS/first-byte
+//! latency when switching tracks.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
@@ -15,9 +16,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
-use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
+use reqwest::header::{CONTENT_RANGE, HeaderMap, RANGE};
 
 use crate::ffi::c_str_to_string;
+#[cfg(test)]
+use crate::http::default_request_headers;
+use crate::http::{build_client, content_range_total, parse_request_headers};
 
 const DEFAULT_PREFETCH_BYTES: usize = 1024 * 1024;
 const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -25,7 +29,6 @@ const MIN_PREFETCH_BYTES: usize = 64 * 1024;
 const MAX_PREFETCH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
-const AUDIO_USER_AGENT: &str = "Yandex-Music-Client/24023621";
 
 pub(crate) struct PrefetchedData {
     pub data: Vec<u8>,
@@ -63,29 +66,20 @@ fn http_client() -> Result<Client, String> {
     if let Some(existing) = guard.as_ref() {
         return Ok(existing.clone());
     }
-    let built = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(25))
-        .user_agent("BetterRadio/1.0 (radio_core)")
-        .build()
-        .map_err(|e| format!("prefetch client build failed: {e}"))?;
+    let built = build_client(15, Some(Duration::from_secs(25)), None)?;
     *guard = Some(built.clone());
     Ok(built)
 }
 
-fn parse_content_range_total(value: &str) -> Option<u64> {
-    let (_, total) = value.rsplit_once('/')?;
-    let total = total.trim();
-    if total == "*" {
-        return None;
-    }
-    total.parse::<u64>().ok()
-}
-
-fn fetch_prefix(client: &Client, url: &str, limit: usize) -> Result<(Vec<u8>, bool), String> {
+fn fetch_prefix(
+    client: &Client,
+    url: &str,
+    limit: usize,
+    headers: &HeaderMap,
+) -> Result<(Vec<u8>, bool), String> {
     let response = client
         .get(url)
-        .header(USER_AGENT, AUDIO_USER_AGENT)
+        .headers(headers.clone())
         .header(RANGE, format!("bytes=0-{}", limit - 1))
         .send()
         .map_err(|e| format!("prefetch request failed: {e}"))?;
@@ -102,7 +96,7 @@ fn fetch_prefix(client: &Client, url: &str, limit: usize) -> Result<(Vec<u8>, bo
         .headers()
         .get(CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(parse_content_range_total);
+        .and_then(content_range_total);
 
     let mut body = response;
     let mut out = Vec::with_capacity(limit.min(256 * 1024));
@@ -141,7 +135,7 @@ fn fetch_prefix(client: &Client, url: &str, limit: usize) -> Result<(Vec<u8>, bo
     }
 }
 
-fn start_prefetch_ex(url: &str, max_bytes: usize, keep: bool) -> bool {
+fn start_prefetch_ex(url: &str, max_bytes: usize, keep: bool, headers: HeaderMap) -> bool {
     let url = url.trim();
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return false;
@@ -188,7 +182,8 @@ fn start_prefetch_ex(url: &str, max_bytes: usize, keep: bool) -> bool {
     let spawn_result = std::thread::Builder::new()
         .name("BetterRadioPrefetch".to_string())
         .spawn(move || {
-            let result = http_client().and_then(|client| fetch_prefix(&client, &url_owned, limit));
+            let result =
+                http_client().and_then(|client| fetch_prefix(&client, &url_owned, limit, &headers));
             match result {
                 Ok((bytes, complete)) => {
                     if let Ok(mut data) = worker_entry.data.lock() {
@@ -213,12 +208,14 @@ fn start_prefetch_ex(url: &str, max_bytes: usize, keep: bool) -> bool {
     true
 }
 
+#[cfg(test)]
 pub(crate) fn start_prefetch(url: &str, max_bytes: usize) -> bool {
-    start_prefetch_ex(url, max_bytes, false)
+    start_prefetch_ex(url, max_bytes, false, default_request_headers())
 }
 
+#[cfg(test)]
 pub(crate) fn start_cache(url: &str, max_bytes: usize) -> bool {
-    start_prefetch_ex(url, max_bytes, true)
+    start_prefetch_ex(url, max_bytes, true, default_request_headers())
 }
 
 fn remove_entry(url: &str) {
@@ -273,28 +270,61 @@ pub(crate) fn take_prefetch(url: &str) -> Option<PrefetchedData> {
 
 fn clear_cached_tracks_internal() {
     let mut guard = cache_lock();
-    if let Some(cache) = guard.as_mut() {
-        cache.map.clear();
-        cache.order.clear();
+    let Some(cache) = guard.as_mut() else {
+        return;
+    };
+    let old_order = std::mem::take(&mut cache.order);
+    let old_map = std::mem::take(&mut cache.map);
+    for url in old_order {
+        if let Some(entry) = old_map.get(&url)
+            && !entry.keep
+        {
+            cache.order.push_back(url.clone());
+            cache.map.insert(url, entry.clone());
+        }
+    }
+    for (url, entry) in old_map {
+        if !entry.keep && !cache.map.contains_key(&url) {
+            cache.order.push_back(url.clone());
+            cache.map.insert(url, entry);
+        }
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn prefetch_url(url: *const c_char, max_bytes: i32) -> bool {
+pub extern "C" fn prefetch_url(
+    url: *const c_char,
+    max_bytes: i32,
+    headers_json: *const c_char,
+) -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let url = c_str_to_string(url).unwrap_or_default();
         let max_bytes = if max_bytes < 0 { 0 } else { max_bytes as usize };
-        start_prefetch(&url, max_bytes)
+        let headers_text = c_str_to_string(headers_json).unwrap_or_default();
+        let headers = match parse_request_headers(&headers_text) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+        start_prefetch_ex(&url, max_bytes, false, headers)
     }));
     result.unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cache_url(url: *const c_char, max_bytes: i32) -> bool {
+pub extern "C" fn cache_url(
+    url: *const c_char,
+    max_bytes: i32,
+    headers_json: *const c_char,
+) -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let url = c_str_to_string(url).unwrap_or_default();
         let max_bytes = if max_bytes < 0 { 0 } else { max_bytes as usize };
-        start_cache(&url, max_bytes)
+        let headers_text = c_str_to_string(headers_json).unwrap_or_default();
+        let headers = match parse_request_headers(&headers_text) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+        start_prefetch_ex(&url, max_bytes, true, headers)
     }));
     result.unwrap_or(false)
 }
@@ -316,6 +346,12 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_tests() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     enum ServerMode {
         Range,
@@ -374,6 +410,7 @@ mod tests {
 
     #[test]
     fn prefetches_partial_prefix_with_range() {
+        let _guard = lock_tests();
         clear_cache_for_tests();
         let payload: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
         let (url, handle) = spawn_server(payload.clone(), ServerMode::Range);
@@ -388,6 +425,7 @@ mod tests {
 
     #[test]
     fn prefetches_complete_small_file() {
+        let _guard = lock_tests();
         clear_cache_for_tests();
         let payload: Vec<u8> = (0..10_000).map(|i| (i % 256) as u8).collect();
         let (url, handle) = spawn_server(payload.clone(), ServerMode::Range);
@@ -400,6 +438,7 @@ mod tests {
 
     #[test]
     fn rejects_partial_when_server_ignores_range() {
+        let _guard = lock_tests();
         clear_cache_for_tests();
         let payload: Vec<u8> = vec![7u8; 100_000];
         let (url, handle) = spawn_server(payload, ServerMode::IgnoreRange);
@@ -410,6 +449,7 @@ mod tests {
 
     #[test]
     fn validates_url_and_reports_unreachable_server() {
+        let _guard = lock_tests();
         assert!(!start_prefetch("", 0));
         assert!(!start_prefetch("file:///tmp/a.mp3", 0));
         assert!(!start_prefetch("ftp://example.com/a.mp3", 0));
@@ -420,6 +460,7 @@ mod tests {
 
     #[test]
     fn evicts_oldest_entries_over_limit() {
+        let _guard = lock_tests();
         clear_cache_for_tests();
         {
             let mut guard = cache_lock();
@@ -455,7 +496,42 @@ mod tests {
     }
 
     #[test]
+    fn clears_only_persistent_playlist_entries() {
+        let _guard = lock_tests();
+        clear_cache_for_tests();
+        {
+            let mut guard = cache_lock();
+            let cache = guard.get_or_insert_with(|| PrefetchCache {
+                map: HashMap::new(),
+                order: VecDeque::new(),
+            });
+            for (url, keep) in [
+                ("http://127.0.0.1:1/temp.mp3", false),
+                ("http://127.0.0.1:1/keep.mp3", true),
+            ] {
+                let entry = Arc::new(PrefetchEntry {
+                    data: Mutex::new(Vec::new()),
+                    done: AtomicBool::new(true),
+                    complete: AtomicBool::new(true),
+                    error: Mutex::new(None),
+                    keep,
+                });
+                cache.map.insert(url.to_string(), entry);
+                cache.order.push_back(url.to_string());
+            }
+        }
+        clear_cached_tracks_internal();
+        {
+            let guard = cache_lock();
+            let cache = guard.as_ref().unwrap();
+            assert!(cache.map.contains_key("http://127.0.0.1:1/temp.mp3"));
+            assert!(!cache.map.contains_key("http://127.0.0.1:1/keep.mp3"));
+        }
+    }
+
+    #[test]
     fn keeps_cached_track_for_playlist_reuse() {
+        let _guard = lock_tests();
         clear_cache_for_tests();
         let payload: Vec<u8> = (0..20_000).map(|i| (i % 251) as u8).collect();
         let (url, handle) = spawn_server(payload.clone(), ServerMode::Range);

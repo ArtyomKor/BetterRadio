@@ -140,6 +140,35 @@ namespace BetterRadio
             }
         }
 
+        /// <summary>Loads/refreshes a provider token and returns a usable access token.</summary>
+        public bool EnsureValidAccessToken(string provider, out string token, out string error)
+        {
+            token = null;
+            error = null;
+            lock (_sync)
+            {
+                if (!HasValidToken(provider))
+                    LoadTokensFromDisk();
+                if (!HasValidToken(provider))
+                {
+                    string refreshError;
+                    if (!RefreshTokenIfNeeded(provider, out refreshError))
+                    {
+                        error = Localization.Format("token_no_valid", provider, refreshError);
+                        return false;
+                    }
+                }
+                TokenData tokenData = GetToken(provider);
+                if (tokenData == null || string.IsNullOrEmpty(tokenData.AccessToken))
+                {
+                    error = Localization.Format("token_no_token", provider);
+                    return false;
+                }
+                token = tokenData.AccessToken;
+                return true;
+            }
+        }
+
         /// <summary>Refreshes the provider access token when it expires within 5 minutes.</summary>
         public bool RefreshTokenIfNeeded(string provider, out string error)
         {

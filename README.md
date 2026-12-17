@@ -4,21 +4,24 @@
 
 <p align="center"><img src="icon.png" width="256" alt="BetterRadio icon"></p>
 
-In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5) that adds two online stations to car radios, in-car CD players, home stereo/boomboxes and the portable radio:
+In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 5.0, .NET 3.5) that adds three online stations to car radios, in-car CD players, home stereo/boomboxes and the portable radio:
 
 | Band | Station | Implementation |
 |------|---------|----------------|
-| **76.0–78.0 MHz** | Yandex Music — “My Wave” | Yandex Music Android API (OAuth Device Flow), MP3 streamed and decoded in Rust with Symphonia |
-| **85.0–87.0 MHz** | Spotify | Official Spotify web player or Spotify Premium OAuth + Web API/Web Playback SDK in a hidden WebView2 window; audio captured with WASAPI Process Loopback |
+| **74.0–75.0 MHz** | YouTube | User-pasted playlist/mix links, in-game IMGUI window (F8), C# playlist parsing and direct audio URL resolution through InnerTube; no account required |
+| **76.0–77.0 MHz** | Yandex Music — “My Wave” | Yandex Music Android API (OAuth Device Flow), MP3 streamed and decoded in Rust with Symphonia |
+| **85.0–86.0 MHz** | Spotify | Official Spotify web player or Spotify Premium OAuth + Web API/Web Playback SDK in a hidden WebView2 window; audio captured with WASAPI Process Loopback |
 
 Outside these bands the vanilla radio (including atmospheric static) is untouched. On our bands the mod feeds PCM through the game's **native radio path**: the stream is assigned to the game's `RADIO/RadioChannels/Static` AudioSource, so 3D position (`SoundSpeaker`), volume knob, radio filters and distance falloff all remain native. Static is muted only while a station is actually active; without a Yandex token or a Spotify web login the interference remains.
 
 ## Features
 
+- **Common in-game window (F8)**: now playing, pause/skip/previous controls, current queue and play history (click an old track to replay it) for every station. Stations can extend it via the public `BuildWindowUi(StationWindowPanel)` API.
+- **YouTube**: paste a playlist/mix link in the common window (F8), see the track list, play any track, reorder/remove tracks, loop; audio is resolved and streamed directly without an account. The mod also advertises itself on the local network via DIAL/SSDP as **BetterRadio** and shows a YouTube **TV pairing code** in the window, so the YouTube mobile app can cast/control the station.
 - **Yandex Music** without Plus limits: Device Flow login, continuous “My Wave” batches (all ~5 tracks from each rotor response), 100-track recent history deduplication, 2-second crossfade.
 - **Spotify (two modes)**: the legacy mode uses the official web player in WebView2 (cookies login); the Premium mode signs in with OAuth PKCE in the browser, checks the Premium subscription/API market via Spotify Web API, and controls playback with the official Web Playback SDK. Both keep account, recommendations/ads and Widevine DRM inside WebView2 and capture only the WebView2 process tree audio via Windows WASAPI Process Loopback. While playing, the WebView2 mixer volume is temporarily lowered to -80 dB (the float stream is still captured and amplified back in Rust) and restored on stop, so the music is audible only through the car radio.
 - **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); output through the game's `Static` AudioSource and its filters.
-- **Home stereo / boombox, in-car CD player & portable radio**: separate `YANDEX` and `SPOTIFY` stations in their channel cycle (the boombox and CD player show them on the LCD; the portable radio keeps its two vanilla channels and inserts `YANDEX`/`SPOTIFY` between them), preserving all vanilla stations and volume knobs.
+- **Home stereo / boombox, in-car CD player & portable radio**: separate `YOUTUBE`, `YANDEX` and `SPOTIFY` stations in their channel cycle (the boombox and CD player show them on the LCD; the portable radio keeps its two vanilla channels and inserts the custom stations between them), preserving all vanilla stations and volume knobs.
 - **Single-file install**: `radio_core.dll` is LZ4-compressed, XOR-obfuscated and embedded in `BetterRadio.dll`, extracted next to `BetterRadio.dll` in `Mods` as `radio_core_<hash>.extra` (falling back to `%TEMP%\BetterRadio` if `Mods` is not writable) and loaded with `LoadLibraryW`. Users copy only `BetterRadio.dll` to `Mods`.
 - **Low-overhead WebView2 usage**: starts lazily only for Spotify/login; drops to `MemoryUsageLevel::Low` while paused.
 - **Settings**: Yandex login, Spotify login-window toggle and Spotify Premium browser sign-in, “Now playing” line, one **Skip track** button + rebindable **F6** keybind.
@@ -90,10 +93,10 @@ Inside CI the image is built and smoke-tested by `.github/workflows/docker.yml`:
 ## Tests
 
 ```powershell
-# Rust: 35 tests (audio buffer/crossfade, status, station FFI, native HTTP + callback, URL prefetch/playlist cache, WebSocket FFI, Spotify SDK IPC/data dir, capture + volume guard)
+# Rust: 37 tests (audio buffer/crossfade/resampler, status, station FFI, native HTTP/streaming/prefetch, request headers, WebSocket FFI, Spotify SDK IPC, capture + volume guard)
 cargo test --manifest-path native/Cargo.toml --lib
 
-# C#: 42 tests (Json/SimpleJson, CookieJar, Localization tables, RadioBands calibration/bands, StationDescriptor, LZ4 CorePacker)
+# C#: 28 tests (Json, CookieJar, Localization tables, RadioBands calibration, StationDescriptor, LZ4 CorePacker, Spotify WebView data migration, track headers)
 dotnet test tests\BetterRadio.Tests\BetterRadio.Tests.csproj -c Release
 ```
 
@@ -129,8 +132,8 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 5. Push a version tag:
 
    ```powershell
-   git tag v2.0.4
-   git push origin v2.0.4
+   git tag v2.1.0
+   git push origin v2.1.0
    ```
 
    Before the first release (or after changing `Dockerfile`/`docker/**`/`native/Cargo.*`), run/verify the **Build container image** workflow: it bakes the game DLLs into the content-tagged GHCR image. Then `build.yml` pulls that exact image, creates a container, copies the repository sources into `/work`, compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the baked game DLLs, copies `BetterRadio.dll` out, uploads the artifact, and attaches it to the GitHub Release for the tag. A tag build fails if the content-tagged image or the Yandex credentials are missing.
@@ -140,7 +143,7 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 1. Copy `BetterRadio.dll` to `My Winter Car\Mods` (no separate `radio_core.extra` needed).
 2. Open mod settings → **“Sign in to Yandex Music”** and confirm the device code in the browser.
 3. For Spotify, either press **“Spotify login window (show/hide)”** and log in once in the official web player window (cookies persist in `<game>\BetterRadio\SpotifyWebView2`, migrated automatically from the old temp folder on first start), or use **“Spotify Premium: sign in with browser”** with a Premium account when `SPOTIFY_CLIENT_ID` was set at build time.
-4. Tune the car radio to **76–78 MHz** (Yandex) or **85–87 MHz** (Spotify). On the home stereo/boombox, in-car CD player and portable radio, cycle channels with the channel button/knob to reach `YANDEX` and `SPOTIFY`.
+4. Tune the car radio to **74-75 MHz** (YouTube), **76-77 MHz** (Yandex) or **85-86 MHz** (Spotify). On the home stereo/boombox, in-car CD player and portable radio, cycle channels with the channel button/knob to reach `YOUTUBE`, `YANDEX` and `SPOTIFY`. For YouTube press **F8** (or the settings button), paste a playlist/mix link and press Load.
 5. Skip with the settings button or **F6** (rebindable under MSCLoader keybinds).
 
 ## Self-update (MSCLoader built-in)
@@ -177,7 +180,7 @@ Stations are pluggable modules that third-party mods can add by referencing `Bet
 
 - `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` registers a station at runtime (for example from another MSCLoader mod's `Mod_OnLoad`).
 - `RadioStation` describes the station (`StationDescriptor`: id, name, short LCD name, car frequency band, home-stereo / portable-radio flags, channel order), reports `GetAvailability()`, and implements `Start(StationContext)`, `Stop()`, `Skip()` and optional `Tick()` (called on the main thread every frame for all registered stations, even inactive ones, so modules can update settings UI).
-- `TrackListStation` is the easy way to build URL stations: implement `FetchTracks(int maxTracks)` returning a `TrackBatch` of up to 5 `ITrack` items (or use `StationTrack`); the core handles queueing, prefetching and playback. Set `TrackBatch.IsPlaylist` / `PlaylistComplete` for a bounded playlist — the core collects it, caches all tracks in RAM, shuffles and loops them until the station stops.
+- `TrackListStation` is the easy way to build URL stations: implement `FetchTracks(int maxTracks)` returning a `TrackBatch` of up to 5 `ITrack` items (or use `StationTrack`); the core handles queueing, prefetching and playback. Set `TrackBatch.IsPlaylist` / `PlaylistComplete` for a bounded playlist — the core collects it, caches all tracks in RAM, shuffles and loops them until the station stops. `Session` (`TrackListSession`) exposes queue/playback state and controls (`PlayIndex`, `ReplaceQueue`, `Paused`, `Gain`, `PositionMs`) so a simple URL station can use Ynison-like remote synchronization.
 - `StationContext.Audio` provides two audio backends:
   - **URL queue** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` streams HTTP(S) tracks (MP3/AAC/OGG/FLAC).
   - **PCM sink** — `StartPcmSink()` + `WritePcm(float[])` accepts interleaved stereo 44.1 kHz float samples produced by your C# code.

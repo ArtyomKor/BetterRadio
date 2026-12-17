@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -11,6 +12,7 @@ namespace BetterRadio
     /// to the mod DLL (the game's Mods folder) into a file named after its
     /// content hash and loads it with LoadLibraryW. Falls back to %TEMP% if the
     /// Mods folder is not writable. Users only need a single DLL in Mods.
+    /// Stale extracted cores from previous runs are removed on startup.
     /// </summary>
     internal static class NativeCoreLoader
     {
@@ -40,17 +42,86 @@ namespace BetterRadio
             if (!string.IsNullOrEmpty(modDir))
             {
                 IntPtr module = TryLoadFromDirectory(modDir, dllBytes, hash, out lastError, out lastPath);
-                if (module != IntPtr.Zero) return module;
+                if (module != IntPtr.Zero)
+                {
+                    OnCoreLoaded(lastPath, modDir, tempDir);
+                    return module;
+                }
             }
 
             if (!SameDirectory(modDir, tempDir))
             {
                 IntPtr module = TryLoadFromDirectory(tempDir, dllBytes, hash, out lastError, out lastPath);
-                if (module != IntPtr.Zero) return module;
+                if (module != IntPtr.Zero)
+                {
+                    OnCoreLoaded(lastPath, modDir, tempDir);
+                    return module;
+                }
             }
 
             throw new InvalidOperationException(
                 Localization.Format("core_load_failed", lastError, lastPath));
+        }
+
+        private static void OnCoreLoaded(string loadedPath, string modDir, string tempDir)
+        {
+            // Remove stale builds from both candidate directories. Locked files
+            // belonging to another running game instance are silently skipped.
+            CleanupOldCoreFiles(modDir, loadedPath);
+            if (!SameDirectory(modDir, tempDir))
+                CleanupOldCoreFiles(tempDir, loadedPath);
+        }
+
+        internal static void CleanupOldCoreFiles(string dir, string keepPath)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+
+            string keepFull = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(keepPath))
+                    keepFull = Path.GetFullPath(keepPath);
+            }
+            catch
+            {
+                keepFull = null;
+            }
+
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(dir, "radio_core*.extra");
+            }
+            catch
+            {
+                return;
+            }
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                try
+                {
+                    string full = Path.GetFullPath(files[i]);
+                    if (keepFull != null &&
+                        string.Equals(full, keepFull, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!IsCoreFileName(Path.GetFileName(full))) continue;
+                    File.Delete(full);
+                }
+                catch
+                {
+                    // The file may still be loaded by another game process.
+                }
+            }
+        }
+
+        private static bool IsCoreFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (string.Equals(name, "radio_core.extra", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return name.StartsWith("radio_core_", StringComparison.OrdinalIgnoreCase) &&
+                   name.EndsWith(".extra", StringComparison.OrdinalIgnoreCase);
         }
 
         private static IntPtr TryLoadFromDirectory(
@@ -67,6 +138,7 @@ namespace BetterRadio
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
                 string path = Path.Combine(dir, "radio_core_" + hash + ".extra");
+                CleanupOldCoreFiles(dir, path);
                 if (!File.Exists(path) || new FileInfo(path).Length != dllBytes.Length)
                 {
                     try
@@ -77,7 +149,8 @@ namespace BetterRadio
                     {
                         // Another game instance may hold the same file: use a PID-specific copy.
                         path = Path.Combine(dir, "radio_core_" + hash + "_" +
-                            System.Diagnostics.Process.GetCurrentProcess().Id + ".extra");
+                            Process.GetCurrentProcess().Id + ".extra");
+                        CleanupOldCoreFiles(dir, path);
                         File.WriteAllBytes(path, dllBytes);
                     }
                 }

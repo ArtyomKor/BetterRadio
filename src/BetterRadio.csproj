@@ -93,11 +93,12 @@
 
   <ItemGroup>
     <Compile Include="BetterRadio.cs" />
-    <Compile Include="ModSettingsUi.cs" />
-    <Compile Include="Localization.cs" />
-    <Compile Include="Authorization.cs" />
-    <Compile Include="YandexDeviceAuth.cs" />
-    <Compile Include="SimpleJson.cs" />
+    <Compile Include="UI\ModSettingsUi.cs" />
+    <Compile Include="Core\BetterRadioQuitHook.cs" />
+    <Compile Include="Core\Localization.cs" />
+    <Compile Include="Core\SpotifyWebStorage.cs" />
+    <Compile Include="Core\Auth\Authorization.cs" />
+    <Compile Include="Core\Auth\YandexDeviceAuth.cs" />
     <Compile Include="Generated\BuildCredentials.g.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Api\BetterRadioApi.cs" />
@@ -114,13 +115,24 @@
     <Compile Include="Api\StationSettings.cs" />
     <Compile Include="Api\StationTrack.cs" />
     <Compile Include="Api\TrackListStation.cs" />
+    <Compile Include="Api\TrackListSession.cs" />
+    <Compile Include="Api\StationWindowPanel.cs" />
     <Compile Include="Stations\BuiltInStations.cs" />
-    <Compile Include="Stations\SpotifyStation.cs" />
-    <Compile Include="Stations\YandexStation.cs" />
-    <Compile Include="Stations\SpotifyPremiumAuth.cs" />
-    <Compile Include="Stations\YandexMusicApi.cs" />
-    <Compile Include="Stations\YandexYnison.cs" />
+    <Compile Include="Stations\StationRegistry.cs" />
+    <Compile Include="Stations\Yandex\YandexStation.cs" />
+    <Compile Include="Stations\Yandex\YandexMusicApi.cs" />
+    <Compile Include="Stations\Yandex\YandexYnison.cs" />
+    <Compile Include="Stations\Spotify\SpotifyStation.cs" />
+    <Compile Include="Stations\Spotify\SpotifyPremiumAuth.cs" />
+    <Compile Include="Stations\YouTube\YouTubeApi.cs" />
+    <Compile Include="Stations\YouTube\YouTubeStation.cs" />
+    <Compile Include="Stations\YouTube\YouTubeTvReceiver.cs" />
+    <Compile Include="UI\BetterRadioUiHost.cs" />
+    <Compile Include="UI\BetterRadioWindow.cs" />
+    <Compile Include="UI\NowPlayingUi.cs" />
+    <Compile Include="Playback\TrackQueueEngine.cs" />
     <Compile Include="Radio\IChannelCycleRadio.cs" />
+    <Compile Include="Radio\ChannelCycleRadioBase.cs" />
     <Compile Include="Radio\BoomboxRadio.cs" />
     <Compile Include="Radio\CdPlayerRadio.cs" />
     <Compile Include="Radio\PortableRadio.cs" />
@@ -128,15 +140,14 @@
     <Compile Include="Radio\RadioInstance.cs" />
     <Compile Include="Radio\RadioScanner.cs" />
     <Compile Include="Radio\NativeRadioOutput.cs" />
-    <Compile Include="Radio\NowPlayingUi.cs" />
     <Compile Include="Radio\RadioStream.cs" />
+    <Compile Include="Radio\PlaybackStatus.cs" />
     <Compile Include="Radio\RadioController.cs" />
-    <Compile Include="Radio\StationRegistry.cs" />
-    <Compile Include="Radio\TrackQueueEngine.cs" />
-    <Compile Include="Rust\CorePacker.cs" />
-    <Compile Include="Rust\NativeApi.cs" />
-    <Compile Include="Rust\NativeCoreLoader.cs" />
-    <Compile Include="Rust\RustBridge.cs" />
+    <Compile Include="Native\CorePacker.cs" />
+    <Compile Include="Native\NativeApi.cs" />
+    <Compile Include="Native\NativeCoreLoader.cs" />
+    <Compile Include="Native\NativePlaybackInfo.cs" />
+    <Compile Include="Native\RustBridge.cs" />
     <EmbeddedResource Include="Resources\radio_core.dat" Condition="'$(RustCoreEnabled)' == 'true'">
       <LogicalName>BetterRadio.Resources.radio_core.dat</LogicalName>
     </EmbeddedResource>

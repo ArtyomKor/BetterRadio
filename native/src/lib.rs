@@ -6,7 +6,7 @@
 //! - [`audio`] – shared 10-second ring buffer, playback state and Symphonia
 //!   MP3/AAC/OGG decoding;
 //! - [`station`] – generic station backends (URL queue, PCM sink) and status;
-//! - [`net`] / [`ws`] – generic HTTP and WebSocket FFI for C# station modules;
+//! - [`net`] / [`ws`] – generic HTTP/streaming and WebSocket FFI for C# modules;
 //! - [`prefetch`] – background HTTP Range prefetch cache for URL-queue tracks;
 //! - [`crossfade`] – 2-second equal-power crossfade writer between tracks;
 //! - [`spotify_web`] – hidden WebView2 running the official Spotify web player

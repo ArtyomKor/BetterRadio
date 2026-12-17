@@ -476,11 +476,20 @@ fn push_scaled_samples(writer: &mut AudioWriter, samples: &[f32], gain: f32) -> 
     if gain <= 0.0 {
         return true;
     }
+    let mut chunk = [0.0f32; 1024];
+    let mut len = 0usize;
     for &s in samples {
-        let sample = (s * gain).clamp(-1.0, 1.0);
-        if !writer.push_sample(sample) {
-            return false;
+        chunk[len] = (s * gain).clamp(-1.0, 1.0);
+        len += 1;
+        if len == chunk.len() {
+            if !writer.push_samples(&chunk) {
+                return false;
+            }
+            len = 0;
         }
+    }
+    if len > 0 {
+        return writer.push_samples(&chunk[..len]);
     }
     true
 }

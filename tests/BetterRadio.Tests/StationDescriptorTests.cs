@@ -41,6 +41,9 @@ namespace BetterRadio.Tests
             Assert.Equal("Artist", track.Artist);
             Assert.Equal("mp3", track.Extension);
             Assert.Equal(123000, track.DurationMs);
+            track.StartOffsetMs = 4200;
+            ITrack asInterface = track;
+            Assert.Equal(4200, asInterface.StartOffsetMs);
         }
     }
 }

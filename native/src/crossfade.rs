@@ -31,6 +31,7 @@ pub struct AudioWriter {
     mixing: bool,
     mix_pos: usize,
     direct: bool,
+    scratch: Vec<f32>,
 }
 
 impl AudioWriter {
@@ -43,6 +44,7 @@ impl AudioWriter {
             mixing: false,
             mix_pos: 0,
             direct: false,
+            scratch: Vec::with_capacity(8192),
         }
     }
 
@@ -61,6 +63,7 @@ impl AudioWriter {
             mixing: false,
             mix_pos: 0,
             direct: true,
+            scratch: Vec::with_capacity(8192),
         }
     }
 
@@ -72,16 +75,22 @@ impl AudioWriter {
         self.skip.load(Ordering::SeqCst)
     }
 
-    fn push_to_ring(&mut self, sample: f32) -> bool {
-        loop {
+    fn push_slice_to_ring(&mut self, samples: &[f32]) -> bool {
+        let mut offset = 0usize;
+        while offset < samples.len() {
             if self.should_abort() {
                 return false;
             }
-            match self.producer.try_push(sample) {
-                Ok(()) => return true,
-                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            let pushed = self.producer.push_slice(&samples[offset..]);
+            if pushed > 0 {
+                offset += pushed;
+                continue;
             }
+            // The consumer pulls large PCM chunks in its audio callback, so
+            // one millisecond is enough to avoid busy-spinning while full.
+            std::thread::sleep(Duration::from_millis(1));
         }
+        true
     }
 
     /// Вызывается перед началом каждого нового трека.
@@ -91,49 +100,77 @@ impl AudioWriter {
         self.mixing = !self.tail.is_empty();
     }
 
+    /// Добавляет пачку сэмплов текущего трека.
+    /// Возвращает false, если воспроизведение остановлено/пропущено.
+    pub fn push_samples(&mut self, samples: &[f32]) -> bool {
+        if samples.is_empty() {
+            return true;
+        }
+        if self.direct {
+            return self.push_slice_to_ring(samples);
+        }
+
+        let mut out = std::mem::take(&mut self.scratch);
+        out.clear();
+        let mut ok = true;
+
+        for &sample in samples {
+            if self.mixing {
+                let total = self.tail.len();
+                if self.mix_pos < total {
+                    let old = self.tail[self.mix_pos];
+                    let t = if total > 1 {
+                        self.mix_pos as f32 / (total - 1) as f32
+                    } else {
+                        1.0
+                    };
+                    let angle = t * std::f32::consts::FRAC_PI_2;
+                    out.push(old * angle.cos() + sample * angle.sin());
+                    self.mix_pos += 1;
+                    if self.mix_pos >= total {
+                        self.tail.clear();
+                        self.mixing = false;
+                        self.mix_pos = 0;
+                    }
+                } else {
+                    self.mixing = false;
+                    self.mix_pos = 0;
+                    self.tail.push_back(sample);
+                    if self.tail.len() > XFADE_SAMPLES
+                        && let Some(old) = self.tail.pop_front()
+                    {
+                        out.push(old);
+                    }
+                }
+            } else {
+                self.tail.push_back(sample);
+                if self.tail.len() > XFADE_SAMPLES
+                    && let Some(old) = self.tail.pop_front()
+                {
+                    out.push(old);
+                }
+            }
+
+            if out.len() >= 8192 {
+                if !self.push_slice_to_ring(&out) {
+                    ok = false;
+                    break;
+                }
+                out.clear();
+            }
+        }
+
+        if ok && !out.is_empty() && !self.push_slice_to_ring(&out) {
+            ok = false;
+        }
+        self.scratch = out;
+        ok
+    }
+
     /// Добавляет один сэмпл текущего трека.
     /// Возвращает false, если воспроизведение остановлено/пропущено.
     pub fn push_sample(&mut self, sample: f32) -> bool {
-        if self.direct {
-            return self.push_to_ring(sample);
-        }
-        if self.mixing {
-            let total = self.tail.len();
-            let old = match self.tail.get(self.mix_pos) {
-                Some(&v) => v,
-                None => {
-                    self.mixing = false;
-                    self.tail.clear();
-                    return self.push_sample(sample);
-                }
-            };
-
-            let t = if total > 1 {
-                self.mix_pos as f32 / (total - 1) as f32
-            } else {
-                1.0
-            };
-            let angle = t * std::f32::consts::FRAC_PI_2;
-            let mixed = old * angle.cos() + sample * angle.sin();
-
-            let ok = self.push_to_ring(mixed);
-            self.mix_pos += 1;
-            if self.mix_pos >= total {
-                self.tail.clear();
-                self.mixing = false;
-                self.mix_pos = 0;
-            }
-            return ok;
-        }
-
-        self.tail.push_back(sample);
-        if self.tail.len() > XFADE_SAMPLES
-            && let Some(old) = self.tail.pop_front()
-            && !self.push_to_ring(old)
-        {
-            return false;
-        }
-        true
+        self.push_samples(std::slice::from_ref(&sample))
     }
 
     /// После ручного пропуска/остановки хвост не нужен.

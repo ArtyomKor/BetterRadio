@@ -10,10 +10,6 @@ namespace BetterRadio
 {
     internal sealed class SpotifyStation : RadioStation
     {
-        private const float WebStartRetrySeconds = 5f;
-        private const float AuthStartupSeconds = 8f;
-        private const float AuthSettleSeconds = 2f;
-
         private readonly Authorization _auth;
         private readonly SpotifyPremiumAuth _premiumAuth;
         private readonly StationDescriptor _descriptor;
@@ -47,12 +43,14 @@ namespace BetterRadio
             _descriptor = new StationDescriptor("spotify", Localization.Get("spotify_name"), "SPOTIFY")
             {
                 MinFrequencyMHz = 85.0f,
-                MaxFrequencyMHz = 87.0f,
+                MaxFrequencyMHz = 86.0f,
                 ChannelOrder = 20
             };
         }
 
         public override StationDescriptor Descriptor { get { return _descriptor; } }
+
+        public override bool ShowInWindow { get { return false; } }
 
         public bool HasCredentials
         {
@@ -106,14 +104,14 @@ namespace BetterRadio
             catch { }
         }
 
-        private void StartPremiumCheckIfNeeded(bool force)
+        private void StartPremiumCheckIfNeeded()
         {
             if (!HasPremiumToken()) return;
             string token = _auth.GetAccessToken("spotify") ?? "";
             lock (_stateLock)
             {
                 if (_premiumChecking) return;
-                if (!force && _premiumChecked && token == _premiumTokenChecked &&
+                if (_premiumChecked && token == _premiumTokenChecked &&
                     DateTime.UtcNow < _premiumNextCheckUtc) return;
                 _premiumChecking = true;
                 _premiumTokenChecked = token;
@@ -159,7 +157,7 @@ namespace BetterRadio
         {
             if (HasPremiumToken())
             {
-                StartPremiumCheckIfNeeded(false);
+                StartPremiumCheckIfNeeded();
                 bool usable, checking, checkedFlag;
                 lock (_stateLock)
                 {
@@ -312,8 +310,15 @@ namespace BetterRadio
             }
         }
 
+        public override bool Skip()
+        {
+            try { return RustBridge.SkipSpotifyTrack(); }
+            catch { return false; }
+        }
+
         public override void Stop()
         {
+            try { RustBridge.NotifySpotifyPause(); } catch { }
             lock (_stateLock)
             {
                 _running = false;
@@ -461,7 +466,7 @@ namespace BetterRadio
         public override void Tick()
         {
             TickWebLoginWindow();
-            if (HasPremiumToken()) StartPremiumCheckIfNeeded(false);
+            if (HasPremiumToken()) StartPremiumCheckIfNeeded();
             try
             {
                 bool webLogged = RustBridge.IsSpotifyWebLoggedIn();
@@ -557,12 +562,38 @@ namespace BetterRadio
 
         public void Initialize(IBetterRadioHost host)
         {
+            ConfigureWebStorage();
             _auth = new Authorization();
             _auth.LoadTokensFromDisk();
             _premiumAuth = new SpotifyPremiumAuth();
             _station = new SpotifyStation(_auth, _premiumAuth);
             host.RegisterStation(_station);
             host.AddSettingsSection(BuildSettings);
+        }
+
+        private static void ConfigureWebStorage()
+        {
+            try
+            {
+                string gameDir = null;
+                try
+                {
+                    string exe = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                    gameDir = Path.GetDirectoryName(exe);
+                }
+                catch { }
+                if (string.IsNullOrEmpty(gameDir))
+                {
+                    try { gameDir = AppDomain.CurrentDomain.BaseDirectory; } catch { }
+                }
+                string localAppData = null;
+                try { localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } catch { }
+                string temp = null;
+                try { temp = Path.GetTempPath(); } catch { }
+                string userDataDir = SpotifyWebStorage.PrepareUserDataDir(gameDir, localAppData, temp);
+                RustBridge.SetSpotifyWebUserDataDir(userDataDir);
+            }
+            catch { }
         }
 
         private void BuildSettings(StationSettingsPanel panel)

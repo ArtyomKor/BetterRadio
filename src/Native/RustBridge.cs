@@ -28,10 +28,15 @@ namespace BetterRadio
             }
         }
 
-        /// <summary>Stops the active station and releases native buffers.</summary>
+        /// <summary>
+        /// Stops the active station and releases native buffers. Does not
+        /// initialize the native core: if it was never loaded, nothing is
+        /// playing and shutdown must not load the DLL / touch core files.
+        /// </summary>
         public static void StopPlayback()
         {
-            Api.StopPlayback();
+            NativeApi api = _api;
+            if (api != null) api.StopPlayback();
         }
 
         /// <summary>Reads interleaved stereo f32 PCM from the native ring buffer.</summary>
@@ -95,6 +100,28 @@ namespace BetterRadio
             return TakeString(api, api.SpotifySdkDeviceId());
         }
 
+        /// <summary>Sets the WebView2/Chromium user-data directory before startup.</summary>
+        public static bool SetSpotifyWebUserDataDir(string dir)
+        {
+            NativeApi api = Api;
+            using (var d = new Utf8String(dir ?? ""))
+            {
+                return api.SpotifyWebSetUserDataDir(d.Pointer);
+            }
+        }
+
+        /// <summary>Skips to the next track in the Spotify web player.</summary>
+        public static bool SkipSpotifyTrack()
+        {
+            return Api.SpotifyWebSkipNext();
+        }
+
+        /// <summary>Pauses the Spotify web player and lowers WebView2 memory usage.</summary>
+        public static void NotifySpotifyPause()
+        {
+            Api.SpotifyWebNotifyPause();
+        }
+
         /// <summary>Starts a generic station backend: spotify, url or pcm.</summary>
         public static bool StartStation(string backend, string token)
         {
@@ -108,7 +135,8 @@ namespace BetterRadio
 
         public static void StopStation()
         {
-            Api.StationStop();
+            NativeApi api = _api;
+            if (api != null) api.StationStop();
         }
 
         public static bool SkipStation()
@@ -126,13 +154,12 @@ namespace BetterRadio
             Api.StationSetGain(gain);
         }
 
-        /// <summary>Extra output gain multiplier for the current radio (0..2).</summary>
-        public static void SetOutputBoost(float boost)
+        public static bool EnqueueStationTrack(string id, string url, string extension, string title, string artist)
         {
-            Api.SetOutputBoost(boost);
+            return EnqueueStationTrack(id, url, extension, title, artist, "");
         }
 
-        public static bool EnqueueStationTrack(string id, string url, string extension, string title, string artist)
+        public static bool EnqueueStationTrack(string id, string url, string extension, string title, string artist, string headersJson)
         {
             NativeApi api = Api;
             using (var i = new Utf8String(id ?? ""))
@@ -140,21 +167,30 @@ namespace BetterRadio
             using (var e = new Utf8String(extension ?? ""))
             using (var t = new Utf8String(title ?? ""))
             using (var a = new Utf8String(artist ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
             {
-                return api.StationUrlEnqueue(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer);
+                return api.StationUrlEnqueue(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer, h.Pointer);
             }
         }
 
         public static bool EnqueueStationTrackAt(string id, string url, string extension, string title, string artist, long startOffsetMs)
         {
+            return EnqueueStationTrackAt(id, url, extension, title, artist, "", startOffsetMs);
+        }
+
+        public static bool EnqueueStationTrackAt(
+            string id, string url, string extension, string title, string artist, string headersJson, long startOffsetMs)
+        {
             NativeApi api = Api;
             using (var i = new Utf8String(id ?? ""))
             using (var u = new Utf8String(url ?? ""))
             using (var e = new Utf8String(extension ?? ""))
             using (var t = new Utf8String(title ?? ""))
             using (var a = new Utf8String(artist ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
             {
-                return api.StationUrlEnqueueAt(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer, startOffsetMs < 0 ? 0 : startOffsetMs);
+                return api.StationUrlEnqueueAt(i.Pointer, u.Pointer, e.Pointer, t.Pointer, a.Pointer, h.Pointer,
+                    startOffsetMs < 0 ? 0 : startOffsetMs);
             }
         }
 
@@ -171,18 +207,6 @@ namespace BetterRadio
             fixed (float* ptr = samples)
             {
                 return api.StationPcmWrite((IntPtr)ptr, sampleCount);
-            }
-        }
-
-        public static void SetStationStatus(string state, string title, string artist, string error)
-        {
-            NativeApi api = Api;
-            using (var s = new Utf8String(state ?? ""))
-            using (var t = new Utf8String(title ?? ""))
-            using (var a = new Utf8String(artist ?? ""))
-            using (var e = new Utf8String(error ?? ""))
-            {
-                api.StationSetStatus(s.Pointer, t.Pointer, a.Pointer, e.Pointer);
             }
         }
 
@@ -205,29 +229,63 @@ namespace BetterRadio
             }
         }
 
-        internal static string WaitHttpCallback(int port, int timeoutMs)
+        /// <summary>Opens a streaming HTTP request in the native core; returns a handle or 0.</summary>
+        public static long OpenHttpStream(
+            string method, string url, string headersJson, string body, string contentType, int timeoutMs)
         {
             NativeApi api = Api;
-            return TakeString(api, api.HttpWaitCallback(port, timeoutMs));
+            using (var m = new Utf8String(method ?? "GET"))
+            using (var u = new Utf8String(url ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
+            using (var b = new Utf8String(body ?? ""))
+            using (var c = new Utf8String(contentType ?? ""))
+            {
+                return api.HttpStreamOpen(m.Pointer, u.Pointer, h.Pointer, b.Pointer, c.Pointer, timeoutMs);
+            }
+        }
+
+        /// <summary>Reads the next streamed chunk as JSON: {ok, chunk, done, error}.</summary>
+        public static string ReadHttpStream(long handle, int timeoutMs)
+        {
+            NativeApi api = Api;
+            return TakeString(api, api.HttpStreamRead(handle, timeoutMs));
+        }
+
+        public static void CloseHttpStream(long handle)
+        {
+            if (handle <= 0) return;
+            Api.HttpStreamClose(handle);
         }
 
         /// <summary>Starts background HTTP Range prefetch of a track URL prefix.</summary>
         public static bool PrefetchUrl(string url, int maxBytes)
         {
+            return PrefetchUrl(url, maxBytes, "");
+        }
+
+        public static bool PrefetchUrl(string url, int maxBytes, string headersJson)
+        {
             NativeApi api = Api;
             using (var u = new Utf8String(url ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
             {
-                return api.PrefetchUrl(u.Pointer, maxBytes);
+                return api.PrefetchUrl(u.Pointer, maxBytes, h.Pointer);
             }
         }
 
         /// <summary>Downloads and keeps a full playlist track in RAM for reuse.</summary>
         public static bool CacheTrackUrl(string url, int maxBytes)
         {
+            return CacheTrackUrl(url, maxBytes, "");
+        }
+
+        public static bool CacheTrackUrl(string url, int maxBytes, string headersJson)
+        {
             NativeApi api = Api;
             using (var u = new Utf8String(url ?? ""))
+            using (var h = new Utf8String(headersJson ?? ""))
             {
-                return api.CacheUrl(u.Pointer, maxBytes);
+                return api.CacheUrl(u.Pointer, maxBytes, h.Pointer);
             }
         }
 

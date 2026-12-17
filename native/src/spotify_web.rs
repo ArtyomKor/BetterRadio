@@ -11,7 +11,7 @@
 
 use std::os::raw::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -63,6 +63,7 @@ static WEB_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static WEB_SDK_MODE: AtomicBool = AtomicBool::new(false);
 static WEB_SDK_TOKEN: Mutex<String> = Mutex::new(String::new());
 static WEB_SDK_DEVICE_ID: Mutex<String> = Mutex::new(String::new());
+static WEB_USER_DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 const JS_INIT: &str = r#"
 (function(){
@@ -226,8 +227,6 @@ fn handle_ipc(msg: String) {
         id: String::new(),
         title: title.to_string(),
         artist: artist.to_string(),
-        url: String::new(),
-        extension: "",
     };
     set_playback_info("playing", None, Some(&info));
 }
@@ -255,60 +254,6 @@ pub fn ensure_webview() {
         WEB_STARTED.store(false, Ordering::SeqCst);
         WEB_CHECK_DONE.store(true, Ordering::SeqCst);
     }
-}
-
-fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let destination = to.join(entry.file_name());
-        if file_type.is_dir() {
-            copy_dir_recursive(&entry.path(), &destination)?;
-        } else if file_type.is_file() {
-            std::fs::copy(entry.path(), destination)?;
-        }
-    }
-    Ok(())
-}
-
-fn migrate_legacy_user_data(legacy: &Path, target: &Path) {
-    if target.exists() || !legacy.is_dir() || legacy == target {
-        return;
-    }
-    if let Some(parent) = target.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::rename(legacy, target).is_ok() {
-        return;
-    }
-    if copy_dir_recursive(legacy, target).is_ok() {
-        let _ = std::fs::remove_dir_all(legacy);
-    }
-}
-
-fn choose_user_data_dir(
-    game_dir: Option<&Path>,
-    local_app_data: Option<&Path>,
-    temp: &Path,
-) -> Result<PathBuf, String> {
-    if let Some(game_dir) = game_dir {
-        let target = game_dir.join("BetterRadio").join("SpotifyWebView2");
-        let legacy = temp.join("BetterRadio").join("SpotifyWebView2");
-        migrate_legacy_user_data(&legacy, &target);
-        if std::fs::create_dir_all(&target).is_ok() {
-            return Ok(target);
-        }
-    }
-    if let Some(local) = local_app_data {
-        let target = local.join("BetterRadio").join("SpotifyWebView2");
-        if std::fs::create_dir_all(&target).is_ok() {
-            return Ok(target);
-        }
-    }
-    let target = temp.join("BetterRadio").join("SpotifyWebView2");
-    std::fs::create_dir_all(&target).map_err(|e| format!("user data dir: {e}"))?;
-    Ok(target)
 }
 
 fn webview_thread_main() -> Result<(), String> {
@@ -384,15 +329,15 @@ fn webview_thread_main() -> Result<(), String> {
         String::new()
     };
 
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
-    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let user_data = choose_user_data_dir(
-        exe_dir.as_deref(),
-        local_app_data.as_deref(),
-        &std::env::temp_dir(),
-    )?;
+    let user_data = {
+        let guard = match WEB_USER_DATA_DIR.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        guard.clone()
+    }
+    .ok_or_else(|| "Spotify web user data dir is not configured".to_string())?;
+    let _ = std::fs::create_dir_all(&user_data);
 
     let mut web_context = WebContext::new(Some(user_data));
     let builder = WebViewBuilder::new_with_web_context(&mut web_context)
@@ -560,7 +505,7 @@ fn webview_thread_main() -> Result<(), String> {
 // FFI
 // ===================================================================
 
-/// Starts Spotify playback through the hidden official web player (Plan Z).
+/// Starts Spotify playback through the hidden official web player.
 ///
 /// The argument is kept for ABI compatibility with older C# builds and is
 /// ignored: authentication happens inside the WebView2 web session.
@@ -615,13 +560,34 @@ pub(crate) fn start_spotify_internal(token: &str) -> bool {
     true
 }
 
+/// Sets the Chromium/WebView2 user-data directory prepared by the C# layer.
 #[unsafe(no_mangle)]
-pub extern "C" fn start_spotify_station(token: *const c_char) -> bool {
+pub extern "C" fn spotify_web_set_user_data_dir(dir: *const c_char) -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let token_text = crate::ffi::c_str_to_string(token).unwrap_or_default();
-        start_spotify_internal(&token_text)
+        let dir = crate::ffi::c_str_to_string(dir).unwrap_or_default();
+        if dir.trim().is_empty() {
+            return false;
+        }
+        let mut guard = match WEB_USER_DATA_DIR.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        *guard = Some(PathBuf::from(dir));
+        true
     }));
     result.unwrap_or(false)
+}
+
+/// Skips to the next track in the web player (called by the C# Spotify station).
+#[unsafe(no_mangle)]
+pub extern "C" fn spotify_web_skip_next() -> bool {
+    catch_unwind(AssertUnwindSafe(skip_next)).unwrap_or(false)
+}
+
+/// Pauses the web player (called by the C# Spotify station when it stops).
+#[unsafe(no_mangle)]
+pub extern "C" fn spotify_web_notify_pause() {
+    let _ = catch_unwind(AssertUnwindSafe(notify_pause));
 }
 
 /// Returns the Spotify Web Playback SDK device id once the SDK player is ready.
@@ -728,53 +694,6 @@ mod tests {
         handle_ipc("{\"kind\":\"meta\",\"logged\":true}".to_string());
         assert!(WEB_LOGGED_IN.load(Ordering::SeqCst));
         WEB_LOGGED_IN.store(false, Ordering::SeqCst);
-    }
-
-    #[test]
-    fn migrates_legacy_webview_data_into_game_folder() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "br_webview_dir_test_{}_{}",
-            std::process::id(),
-            unique
-        ));
-        let game = root.join("game");
-        std::fs::create_dir_all(&game).unwrap();
-        let temp = root.join("temp");
-        let legacy = temp.join("BetterRadio").join("SpotifyWebView2");
-        std::fs::create_dir_all(&legacy).unwrap();
-        std::fs::write(legacy.join("Cookies"), b"abc").unwrap();
-
-        let chosen = choose_user_data_dir(Some(&game), None, &temp).unwrap();
-        assert_eq!(chosen, game.join("BetterRadio").join("SpotifyWebView2"));
-        assert_eq!(std::fs::read(chosen.join("Cookies")).unwrap(), b"abc");
-        assert!(!legacy.exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn falls_back_to_local_appdata_when_game_dir_is_not_writable() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "br_webview_fallback_test_{}_{}",
-            std::process::id(),
-            unique
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let not_a_dir = root.join("game-file");
-        std::fs::write(&not_a_dir, b"x").unwrap();
-        let local = root.join("local");
-        let temp = root.join("temp");
-
-        let chosen = choose_user_data_dir(Some(&not_a_dir), Some(&local), &temp).unwrap();
-        assert_eq!(chosen, local.join("BetterRadio").join("SpotifyWebView2"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

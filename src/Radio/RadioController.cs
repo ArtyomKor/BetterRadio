@@ -52,6 +52,7 @@ namespace BetterRadio
         private bool _stationsWarmedUp;
         private float _nextWarmupCheck;
         private bool _webviewFullscreenRefreshed;
+        private bool _quitting;
         private readonly Dictionary<string, string> _tickErrors = new Dictionary<string, string>();
 
         public static string ActiveStationId
@@ -61,6 +62,12 @@ namespace BetterRadio
                 RadioController instance = _instance;
                 return instance != null ? instance._activeStationId : "";
             }
+        }
+
+        internal static RadioStation GetActiveStationInternal()
+        {
+            RadioController instance = _instance;
+            return instance != null ? instance._activeStation : null;
         }
 
         public static void SkipCurrentTrack()
@@ -249,33 +256,50 @@ namespace BetterRadio
             }
         }
 
-        private void ScanBoomboxes()
+        private static void ScanChannelCycleRadios<T>(
+            List<T> list,
+            string fsmName,
+            string objectName,
+            Converter<T, PlayMakerFSM> getFsm,
+            Converter<T, bool> isAlive,
+            Converter<PlayMakerFSM, T> create) where T : class
         {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                T item = list[i];
+                if (item == null || getFsm(item) == null || (isAlive != null && !isAlive(item)))
+                    list.RemoveAt(i);
+            }
+
             var allFsms = PlayMakerFSM.FsmList;
             if (allFsms == null) return;
-
-            for (int i = _boomboxes.Count - 1; i >= 0; i--)
-            {
-                if (_boomboxes[i] == null || _boomboxes[i].ChangeChannelFsm == null)
-                    _boomboxes.RemoveAt(i);
-            }
 
             foreach (var fsm in allFsms)
             {
                 if (fsm == null || fsm.gameObject == null) continue;
                 if (fsm.gameObject.hideFlags != HideFlags.None) continue;
-                if (fsm.FsmName != "ChangeChannel") continue;
+                if (fsm.FsmName != fsmName) continue;
+                if (!string.IsNullOrEmpty(objectName) && fsm.gameObject.name != objectName) continue;
 
                 bool tracked = false;
-                for (int i = 0; i < _boomboxes.Count; i++)
+                for (int i = 0; i < list.Count; i++)
                 {
-                    if (_boomboxes[i].ChangeChannelFsm == fsm) { tracked = true; break; }
+                    T item = list[i];
+                    if (item != null && ReferenceEquals(getFsm(item), fsm)) { tracked = true; break; }
                 }
                 if (tracked) continue;
 
-                BoomboxRadio boombox = BoomboxRadio.TryCreate(fsm);
-                if (boombox != null) _boomboxes.Add(boombox);
+                T created = create(fsm);
+                if (created != null) list.Add(created);
             }
+        }
+
+        private void ScanBoomboxes()
+        {
+            ScanChannelCycleRadios(_boomboxes, "ChangeChannel", null,
+                delegate(BoomboxRadio r) { return r.ChangeChannelFsm; },
+                null,
+                delegate(PlayMakerFSM fsm) { return BoomboxRadio.TryCreate(fsm); });
         }
 
         private void UpdateBoomboxes()
@@ -298,9 +322,6 @@ namespace BetterRadio
                 {
                     float volume = boombox.SettingsVolume;
                     if (volume >= 0f) _nativeOutput.SetOutputVolume(volume);
-                    // Vanilla boombox stations are audible roughly 2.5x farther
-                    // than the shared car-radio source; match that 3D range.
-                    _nativeOutput.SetSpatialScale(2.5f);
                     float bass = boombox.SettingsBass;
                     if (bass >= 0f) _nativeOutput.SetBassCutoff(bass);
                 }
@@ -309,32 +330,10 @@ namespace BetterRadio
 
         private void ScanPortables()
         {
-            var allFsms = PlayMakerFSM.FsmList;
-            if (allFsms == null) return;
-
-            for (int i = _portables.Count - 1; i >= 0; i--)
-            {
-                if (_portables[i] == null || _portables[i].PowerFsm == null || _portables[i].Root == null)
-                    _portables.RemoveAt(i);
-            }
-
-            foreach (var fsm in allFsms)
-            {
-                if (fsm == null || fsm.gameObject == null) continue;
-                if (fsm.gameObject.hideFlags != HideFlags.None) continue;
-                if (fsm.FsmName != "Knob") continue;
-                if (fsm.gameObject.name != "Power") continue;
-
-                bool tracked = false;
-                for (int i = 0; i < _portables.Count; i++)
-                {
-                    if (_portables[i].PowerFsm == fsm) { tracked = true; break; }
-                }
-                if (tracked) continue;
-
-                PortableRadio portable = PortableRadio.TryCreate(fsm);
-                if (portable != null) _portables.Add(portable);
-            }
+            ScanChannelCycleRadios(_portables, "Knob", "Power",
+                delegate(PortableRadio r) { return r.PowerFsm; },
+                delegate(PortableRadio r) { return r.Root != null; },
+                delegate(PlayMakerFSM fsm) { return PortableRadio.TryCreate(fsm); });
         }
 
         private void UpdatePortables()
@@ -363,31 +362,10 @@ namespace BetterRadio
 
         private void ScanCdPlayers()
         {
-            for (int i = _cdPlayers.Count - 1; i >= 0; i--)
-            {
-                if (_cdPlayers[i] == null || _cdPlayers[i].ChangeChannelFsm == null || _cdPlayers[i].Root == null)
-                    _cdPlayers.RemoveAt(i);
-            }
-
-            var allFsms = PlayMakerFSM.FsmList;
-            if (allFsms == null) return;
-
-            foreach (var fsm in allFsms)
-            {
-                if (fsm == null || fsm.gameObject == null) continue;
-                if (fsm.gameObject.hideFlags != HideFlags.None) continue;
-                if (fsm.FsmName != "ChangeChannel") continue;
-
-                bool tracked = false;
-                for (int i = 0; i < _cdPlayers.Count; i++)
-                {
-                    if (_cdPlayers[i].ChangeChannelFsm == fsm) { tracked = true; break; }
-                }
-                if (tracked) continue;
-
-                CdPlayerRadio cd = CdPlayerRadio.TryCreate(fsm);
-                if (cd != null) _cdPlayers.Add(cd);
-            }
+            ScanChannelCycleRadios(_cdPlayers, "ChangeChannel", null,
+                delegate(CdPlayerRadio r) { return r.ChangeChannelFsm; },
+                delegate(CdPlayerRadio r) { return r.Root != null; },
+                delegate(PlayMakerFSM fsm) { return CdPlayerRadio.TryCreate(fsm); });
         }
 
         private void UpdateCdPlayers()
@@ -414,11 +392,20 @@ namespace BetterRadio
             }
         }
 
+        void OnApplicationQuit()
+        {
+            _quitting = true;
+            try { StationRegistry.NotifyApplicationQuit(); } catch { }
+        }
+
         void OnDestroy()
         {
             if (_instance == this) _instance = null;
+            // During application quit Unity is already tearing down audio and
+            // the process is about to exit; touching native/audio here can hang
+            // shutdown. Normal scene changes still stop the stream.
+            if (_quitting) return;
             try { StopActiveStream(); } catch { }
-            // Stop the native core so it restores the WebView2 mixer volume.
             try { RustBridge.StopPlayback(); } catch { }
         }
 
@@ -655,6 +642,7 @@ namespace BetterRadio
                 // While the station stays selected keep routing audio through the
                 // native path; errors/buffering must not recreate the clip.
                 if (!_nativeOutput.IsStreaming) _nativeOutput.BeginStream();
+                ApplyCarOutputVolume(best);
                 return;
             }
 
@@ -668,11 +656,18 @@ namespace BetterRadio
                 _activeStation = bestStation;
                 _activeStationId = bestStationId;
                 _nativeOutput.BeginStream();
+                ApplyCarOutputVolume(best);
             }
             else
             {
                 _nextStartAttemptTime = Time.time + StartRetryDelaySeconds;
             }
+        }
+
+        private void ApplyCarOutputVolume(RadioInstance radio)
+        {
+            if (radio == null || radio.IsBoombox || radio.IsPortable || radio.IsCdPlayer) return;
+            try { _nativeOutput.SetOutputVolume(radio.ReadVolume()); } catch { }
         }
 
         private bool StartStream(RadioInstance radio, RadioStation station)
@@ -767,14 +762,12 @@ namespace BetterRadio
             if (Time.time < _nextInfoPollTime) return;
             _nextInfoPollTime = Time.time + InfoPollIntervalSeconds;
 
-            string json = RustBridge.GetPlaybackInfo();
-            if (string.IsNullOrEmpty(json)) return;
-
-            var d = SimpleJson.ParseObject(json);
-            string state = SimpleJson.GetString(d, "state") ?? "";
-            string err = SimpleJson.GetString(d, "error");
-            string title = SimpleJson.GetString(d, "title") ?? "";
-            string artist = SimpleJson.GetString(d, "artist") ?? "";
+            PlaybackStatus info = PlaybackStatus.ReadActive();
+            if (info == null) return;
+            string state = info.State ?? "";
+            string err = info.Error;
+            string title = info.Title ?? "";
+            string artist = info.Artist ?? "";
 
             NowPlayingUi.CurrentStatus = state;
             NowPlayingUi.CurrentTitle = title;

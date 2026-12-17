@@ -62,6 +62,9 @@ namespace BetterRadio.Tests
         public void InvalidInputReturnsEmptyContainers()
         {
             Assert.Empty(Json.ParseObject("not json"));
+            Assert.Empty(Json.ParseObject(""));
+            Assert.Empty(Json.ParseObject(null));
+            Assert.Empty(Json.ParseObject("[1,2,3]"));
             Assert.Empty(Json.ParseArray("[broken"));
             Assert.Null(Json.Parse(""));
         }

@@ -22,6 +22,7 @@ namespace BetterRadioAddonWizard
         public string ExtraReferences;
         public string ModSettingsRegistration;
         public string ModSettingsMethod;
+        public string StationApi;
     }
 
     internal sealed class ConfigForm : Form
@@ -33,6 +34,7 @@ namespace BetterRadioAddonWizard
         private readonly TextBox _txtAuthor = new TextBox();
         private readonly TextBox _txtVersion = new TextBox();
         private readonly ComboBox _cboTarget = new ComboBox();
+        private readonly ComboBox _cboStationApi = new ComboBox();
         private readonly CheckBox _chkModSettings = new CheckBox();
         private readonly CheckBox _chkOnLoad = new CheckBox();
         private readonly CheckBox _chkPlayMaker = new CheckBox();
@@ -53,7 +55,7 @@ namespace BetterRadioAddonWizard
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(620, 735);
+            ClientSize = new Size(620, 785);
             Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
             BackColor = Color.White;
 
@@ -150,10 +152,10 @@ namespace BetterRadioAddonWizard
             {
                 Text = "Advanced",
                 Location = new Point(18, y),
-                Size = new Size(582, 75)
+                Size = new Size(582, 115)
             };
             var lblTarget = new Label { Text = "Target:", Location = new Point(14, 31), AutoSize = true };
-            _cboTarget.Location = new Point(75, 27);
+            _cboTarget.Location = new Point(105, 27);
             _cboTarget.Size = new Size(300, 23);
             _cboTarget.DropDownStyle = ComboBoxStyle.DropDownList;
             _cboTarget.Items.AddRange(new object[]
@@ -165,8 +167,21 @@ namespace BetterRadioAddonWizard
             _cboTarget.SelectedIndex = 0;
             grpAdvanced.Controls.Add(lblTarget);
             grpAdvanced.Controls.Add(_cboTarget);
+
+            var lblStationApi = new Label { Text = "Station API:", Location = new Point(14, 70), AutoSize = true };
+            _cboStationApi.Location = new Point(105, 66);
+            _cboStationApi.Size = new Size(300, 23);
+            _cboStationApi.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cboStationApi.Items.AddRange(new object[]
+            {
+                "TrackListStation (new, recommended)",
+                "RadioStation (old, full control)"
+            });
+            _cboStationApi.SelectedIndex = 0;
+            grpAdvanced.Controls.Add(lblStationApi);
+            grpAdvanced.Controls.Add(_cboStationApi);
             Controls.Add(grpAdvanced);
-            y += 90;
+            y += 130;
 
             var lblHint = new Label
             {
@@ -457,7 +472,8 @@ namespace BetterRadioAddonWizard
                     : "",
                 ModSettingsMethod = _chkModSettings.Checked
                     ? "        private void Mod_Settings()\r\n        {\r\n            // Add your mod settings here.\r\n        }\r\n\r\n"
-                    : ""
+                    : "",
+                StationApi = _cboStationApi.SelectedIndex == 1 ? "radio" : "tracklist"
             };
             DialogResult = DialogResult.OK;
             Close();

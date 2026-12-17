@@ -1,165 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Text;
 using System.Threading;
 using BetterRadio.Api;
 
 namespace BetterRadio
 {
-    /// <summary>Playback state shared by the Yandex station and Ynison client.</summary>
-    internal sealed class YandexSharedState
-    {
-        private readonly object _sync = new object();
-        public List<YandexTrack> Queue = new List<YandexTrack>();
-        public int CurrentIndex = -1;
-        public string CurrentId = "";
-        public long DurationMs;
-        public bool Paused;
-        public long ProgressBaseMs;
-        public DateTime ProgressAnchor = DateTime.MinValue;
-        public float Volume = 1f;
-        public bool RestartRequested;
-        public bool HasCurrent { get { return !string.IsNullOrEmpty(CurrentId); } }
-
-        public long ProgressMsLocked()
-        {
-            long extra = 0;
-            if (!Paused && ProgressAnchor != DateTime.MinValue)
-                extra = (long)(DateTime.UtcNow - ProgressAnchor).TotalMilliseconds;
-            if (extra < 0) extra = 0;
-            return ProgressBaseMs + extra;
-        }
-
-        public void SetPaused(bool paused)
-        {
-            lock (_sync)
-            {
-                long now = ProgressMsLocked();
-                ProgressBaseMs = now;
-                Paused = paused;
-                ProgressAnchor = paused ? DateTime.MinValue : DateTime.UtcNow;
-            }
-        }
-
-        public void BeginTrack(int index, YandexTrack track)
-        {
-            lock (_sync)
-            {
-                CurrentIndex = index;
-                CurrentId = track != null ? track.Id : "";
-                DurationMs = track != null ? track.DurationMs : 0;
-                ProgressBaseMs = 0;
-                ProgressAnchor = DateTime.UtcNow;
-                Paused = false;
-            }
-        }
-
-        public void ClearCurrent()
-        {
-            lock (_sync)
-            {
-                CurrentId = "";
-                DurationMs = 0;
-                ProgressBaseMs = 0;
-                ProgressAnchor = DateTime.MinValue;
-            }
-        }
-
-        public void FreezeProgress()
-        {
-            lock (_sync)
-            {
-                ProgressBaseMs = ProgressMsLocked();
-                ProgressAnchor = DateTime.MinValue;
-            }
-        }
-
-        public void SetTrackFromNative(string trackId)
-        {
-            lock (_sync)
-            {
-                if (CurrentId == trackId) return;
-                for (int i = 0; i < Queue.Count; i++)
-                {
-                    if (Queue[i].Id == trackId)
-                    {
-                        CurrentIndex = i;
-                        CurrentId = trackId;
-                        DurationMs = Queue[i].DurationMs;
-                        ProgressBaseMs = Math.Max(0, Queue[i].StartOffsetMs);
-                        ProgressAnchor = DateTime.UtcNow;
-                        return;
-                    }
-                }
-            }
-        }
-
-        public bool AdoptQueue(List<YandexTrack> tracks, int index, out bool restart)
-        {
-            restart = false;
-            lock (_sync)
-            {
-                bool same = Queue.Count == tracks.Count;
-                if (same)
-                {
-                    for (int i = 0; i < tracks.Count; i++)
-                    {
-                        if (Queue[i].Id != tracks[i].Id) { same = false; break; }
-                    }
-                }
-                string newId = index >= 0 && index < tracks.Count ? tracks[index].Id : "";
-                if (!same || CurrentIndex != index)
-                {
-                    Queue = tracks;
-                    CurrentIndex = index;
-                    CurrentId = "";
-                    DurationMs = 0;
-                    ProgressBaseMs = 0;
-                    ProgressAnchor = DateTime.MinValue;
-                    RestartRequested = true;
-                    restart = true;
-                    return true;
-                }
-                if (!string.IsNullOrEmpty(newId) && !string.IsNullOrEmpty(CurrentId) && CurrentId != newId)
-                {
-                    CurrentId = "";
-                    DurationMs = 0;
-                    ProgressBaseMs = 0;
-                    ProgressAnchor = DateTime.MinValue;
-                    RestartRequested = true;
-                    restart = true;
-                    return true;
-                }
-                return false;
-            }
-        }
-
-        public void SyncFromNative(string json)
-        {
-            if (string.IsNullOrEmpty(json)) return;
-            Dictionary<string, object> data = Json.ParseObject(json);
-            string state = Json.GetString(data, "state") ?? "";
-            string id = Json.GetString(data, "track_id");
-            if (state == "playing" && !string.IsNullOrEmpty(id))
-                SetTrackFromNative(id);
-            else if (state == "idle" || state == "error")
-            {
-                lock (_sync)
-                {
-                    if (CurrentId != "") { CurrentId = ""; DurationMs = 0; }
-                }
-            }
-            else if (state == "buffering")
-            {
-                lock (_sync)
-                {
-                    if (CurrentId != "") { CurrentId = ""; DurationMs = 0; }
-                }
-            }
-        }
-    }
-
     /// <summary>C# port of BetterRadio's Ynison remote-control client over the public WebSocket API.</summary>
     internal sealed class YandexYnisonClient
     {
@@ -167,22 +13,30 @@ namespace BetterRadio
         private const string StatePath = "/ynison_state.YnisonStateService/PutYnisonState";
         private const string Origin = "https://music.yandex.ru";
         private const string AppName = "BetterRadio";
-        private const string AppVersion = "2.0.4";
+        private const string AppVersion = "2.1.0";
         private const long HeartbeatMs = 3000;
 
         private readonly object _sync = new object();
         private readonly string _token;
         private readonly string _deviceId;
-        private readonly YandexSharedState _shared;
+        private readonly TrackListSession _session;
+        private readonly Action<List<YandexTrack>, int> _adoptQueue;
+        private readonly Func<string> _getRadioSessionId;
         private volatile bool _stopped;
         private Thread _thread;
         private string _status = "";
         private long _versionCounter = 1;
 
-        public YandexYnisonClient(string token, YandexSharedState shared)
+        public YandexYnisonClient(
+            string token,
+            TrackListSession session,
+            Action<List<YandexTrack>, int> adoptQueue,
+            Func<string> getRadioSessionId)
         {
             _token = token;
-            _shared = shared;
+            _session = session;
+            _adoptQueue = adoptQueue;
+            _getRadioSessionId = getRadioSessionId;
             _deviceId = MakeDeviceId(token);
         }
 
@@ -230,7 +84,6 @@ namespace BetterRadio
             public string Host;
             public string Ticket;
             public long SessionId;
-            public int KeepAliveSeconds = 30;
         }
 
         private void RunSession()
@@ -273,14 +126,13 @@ namespace BetterRadio
                     if (ev.IsClosed) throw new Exception("state closed");
                 }
                 if (!opened) throw new Exception("state connect timeout");
-                // Wait briefly for the Yandex rotor to fill the queue: the server
+                // Wait briefly for the station queue to be filled: the server
                 // rejects full_state with an empty playable list / index -1.
                 DateTime queueDeadline = DateTime.UtcNow.AddSeconds(8);
                 while (DateTime.UtcNow < queueDeadline && !_stopped)
                 {
-                    bool ready;
-                    lock (_shared) ready = _shared.Queue.Count > 0;
-                    if (ready) break;
+                    IList<ITrack> queued = _session != null ? _session.Queue : null;
+                    if (queued != null && queued.Count > 0) break;
                     WebSocketEvent waitEvent = state.Poll(100);
                     if (waitEvent.IsError) throw new Exception(waitEvent.Error);
                     if (waitEvent.IsClosed) throw new Exception("connection closed");
@@ -327,11 +179,6 @@ namespace BetterRadio
                     {
                         state.Send(PlayingStatusMessage());
                         lastStatusSent = DateTime.UtcNow;
-                    }
-
-                    if (_shared.RestartRequested && _shared.CurrentIndex >= 0)
-                    {
-                        // Station Tick performs the actual URL-queue restart.
                     }
                 }
             }
@@ -399,20 +246,13 @@ namespace BetterRadio
             };
             if (string.IsNullOrEmpty(info.Host) || string.IsNullOrEmpty(info.Ticket))
                 throw new Exception("redirect incomplete");
-            Dictionary<string, object> keep = Json.GetObject(v, "keep_alive_params");
-            if (keep != null)
-            {
-                long secs = Json.GetLong(keep, "keep_alive_time_seconds");
-                if (secs > 0) info.KeepAliveSeconds = (int)Math.Max(5, Math.Min(60, secs));
-            }
             return info;
         }
 
-        private string VersionString()
+        private long VersionNumber()
         {
-            long nanos = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks * 100L;
-            long seq = Interlocked.Increment(ref _versionCounter);
-            return (nanos + seq).ToString();
+            long nanos = (long)((DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds * 1000000.0);
+            return nanos + Interlocked.Increment(ref _versionCounter);
         }
 
         private Dictionary<string, object> VersionBlock()
@@ -420,8 +260,8 @@ namespace BetterRadio
             return new Dictionary<string, object>
             {
                 { "device_id", _deviceId },
-                { "version", VersionString() },
-                { "timestamp_ms", "0" }
+                { "version", VersionNumber() },
+                { "timestamp_ms", NowMs() }
             };
         }
 
@@ -438,54 +278,124 @@ namespace BetterRadio
         private Dictionary<string, object> WithMeta(Dictionary<string, object> payload, string interception)
         {
             payload["rid"] = NewRid();
-            payload["player_action_timestamp_ms"] = NowMs().ToString();
+            payload["player_action_timestamp_ms"] = NowMs();
             payload["activity_interception_type"] = interception;
             return payload;
         }
 
+        private static Dictionary<string, object> BuildPlayableItem(ITrack track)
+        {
+            string id = track != null ? (track.Id ?? "") : "";
+            var yandex = track as YandexTrack;
+            string source = yandex != null && !string.IsNullOrEmpty(yandex.Source)
+                ? yandex.Source : YandexMusicApi.WaveSource;
+            string batchId = yandex != null ? (yandex.BatchId ?? "") : "";
+            return new Dictionary<string, object>
+            {
+                { "album_id_optional", yandex != null ? (yandex.AlbumId ?? "") : "" },
+                { "from", source },
+                { "playable_id", id },
+                { "playable_type", "TRACK" },
+                { "title", track != null ? (track.Title ?? "") : "" },
+                { "cover_url_optional", yandex != null ? (yandex.CoverUrl ?? "") : "" },
+                {
+                    "track_info", new Dictionary<string, object>
+                    {
+                        { "batch_id_optional", string.IsNullOrEmpty(batchId) ? null : batchId },
+                        { "track_source_key", 0L }
+                    }
+                },
+                { "navigation_id_optional", null },
+                { "playback_action_id_optional", null }
+            };
+        }
+
+        private static void ComputePlaybackStatus(
+            TrackListState state,
+            out string currentId,
+            out bool hasTrack,
+            out long safeDuration,
+            out long safeProgress,
+            out bool isPaused)
+        {
+            currentId = state != null && state.CurrentTrack != null ? (state.CurrentTrack.Id ?? "") : "";
+            hasTrack = !string.IsNullOrEmpty(currentId);
+            isPaused = state != null && (state.Paused || !hasTrack);
+            long duration = state != null ? state.DurationMs : 0;
+            long progress = state != null ? state.PositionMs : 0;
+            safeDuration = hasTrack && duration > 0 ? duration : 0;
+            safeProgress = hasTrack && safeDuration > 0 ? Math.Max(0, Math.Min(progress, safeDuration)) : 0;
+        }
+
         private Dictionary<string, object> BuildPlayerState()
         {
-            List<YandexTrack> queue;
-            int index;
+            TrackListState state = _session.GetState();
+            IList<ITrack> queue = state.Queue;
+            int index = state.CurrentIndex;
             string currentId;
-            long duration;
-            long progress;
-            bool paused;
-            float volume;
-            lock (_shared)
-            {
-                queue = new List<YandexTrack>(_shared.Queue);
-                index = _shared.CurrentIndex;
-                currentId = _shared.CurrentId;
-                duration = _shared.DurationMs;
-                progress = _shared.ProgressMsLocked();
-                paused = _shared.Paused;
-                volume = _shared.Volume;
-            }
+            bool hasTrack;
+            long safeDuration;
+            long safeProgress;
+            bool isPaused;
+            ComputePlaybackStatus(state, out currentId, out hasTrack, out safeDuration, out safeProgress, out isPaused);
+
             var playable = new List<object>();
-            for (int i = 0; i < queue.Count; i++)
+            if (queue != null)
             {
-                playable.Add(new Dictionary<string, object>
-                {
-                    { "playable_id", queue[i].Id },
-                    { "playable_type", "TRACK" },
-                    { "from", "" },
-                    { "title", queue[i].Title ?? "" },
-                    { "cover_url_optional", "" }
-                });
+                for (int i = 0; i < queue.Count; i++)
+                    playable.Add(BuildPlayableItem(queue[i]));
             }
-            bool hasTrack = !string.IsNullOrEmpty(currentId);
             int safeIndex = index;
-            if (queue.Count > 0 && (safeIndex < 0 || safeIndex >= queue.Count)) safeIndex = 0;
-            long safeDuration = hasTrack && duration > 0 ? duration : 0;
-            long safeProgress = hasTrack && safeDuration > 0 ? Math.Max(0, Math.Min(progress, safeDuration)) : 0;
+            if (queue == null || queue.Count == 0)
+                safeIndex = -1;
+            else if (safeIndex < 0 || safeIndex >= queue.Count)
+                safeIndex = 0;
+
+            var recommended = new List<object>();
+            if (queue != null && safeIndex >= 0 && safeIndex + 1 < queue.Count)
+                recommended.Add(BuildPlayableItem(queue[safeIndex + 1]));
+
+            string radioSessionId = _getRadioSessionId != null ? (_getRadioSessionId() ?? "") : "";
+            object waveEntity = null;
+            if (!string.IsNullOrEmpty(radioSessionId))
+            {
+                waveEntity = new Dictionary<string, object>
+                {
+                    { "session_id", radioSessionId },
+                    { "seeds", new List<object> { YandexMusicApi.WaveEntityId } }
+                };
+            }
+            var waveQueue = new Dictionary<string, object>
+            {
+                { "recommended_playable_list", recommended },
+                { "live_playable_index", (long)(safeIndex < 0 ? 0 : safeIndex) },
+                {
+                    "entity_options", new Dictionary<string, object>
+                    {
+                        {
+                            "track_sources", new List<object>
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    { "key", 0L },
+                                    { "wave_source", new Dictionary<string, object> { { "source_type", "ONLINE_BY_DEFAULT" } } }
+                                }
+                            }
+                        },
+                        { "wave_entity_optional", waveEntity }
+                    }
+                },
+                { "navigation_id_optional", null },
+                { "playback_action_id_optional", null }
+            };
+
             return new Dictionary<string, object>
             {
                 { "status", new Dictionary<string, object>
                     {
                         { "progress_ms", safeProgress.ToString() },
                         { "duration_ms", safeDuration.ToString() },
-                        { "paused", paused || !hasTrack },
+                        { "paused", isPaused },
                         { "playback_speed", 1.0 },
                         { "version", VersionBlock() }
                     }
@@ -493,13 +403,17 @@ namespace BetterRadio
                 { "player_queue", new Dictionary<string, object>
                     {
                         { "current_playable_index", (long)safeIndex },
-                        { "entity_id", "" },
-                        { "entity_type", "VARIOUS" },
+                        { "entity_id", YandexMusicApi.WaveEntityId },
+                        { "entity_type", YandexMusicApi.WaveEntityType },
                         { "playable_list", playable },
+                        { "shuffle_optional", null },
                         { "options", new Dictionary<string, object> { { "repeat_mode", "NONE" } } },
                         { "entity_context", "BASED_ON_ENTITY_BY_DEFAULT" },
-                        { "version", VersionBlock() },
-                        { "from_optional", "" }
+                        { "from_optional", YandexMusicApi.WaveSource },
+                        { "initial_entity_optional", null },
+                        { "adding_options_optional", null },
+                        { "queue", new Dictionary<string, object> { { "wave_queue", waveQueue } } },
+                        { "version", VersionBlock() }
                     }
                 }
             };
@@ -507,8 +421,7 @@ namespace BetterRadio
 
         private Dictionary<string, object> BuildDevice()
         {
-            float volume;
-            lock (_shared) { volume = _shared.Volume; }
+            float volume = _session.Gain;
             if (volume < 0f) volume = 0f;
             if (volume > 1f) volume = 1f;
             return new Dictionary<string, object>
@@ -526,7 +439,7 @@ namespace BetterRadio
                     {
                         { "can_be_player", true },
                         { "can_be_remote_controller", false },
-                        { "volume_granularity", 100L }
+                        { "volume_granularity", 20L }
                     }
                 },
                 { "volume", (double)volume },
@@ -569,20 +482,13 @@ namespace BetterRadio
 
         private string PlayingStatusMessage()
         {
-            long progress, duration;
-            bool paused;
+            TrackListState state = _session.GetState();
             string currentId;
-            lock (_shared)
-            {
-                currentId = _shared.CurrentId;
-                duration = _shared.DurationMs;
-                progress = _shared.ProgressMsLocked();
-                paused = _shared.Paused;
-            }
-            bool hasTrack = !string.IsNullOrEmpty(currentId);
-            bool isPaused = paused || !hasTrack;
-            long safeDuration = hasTrack && duration > 0 ? duration : 0;
-            long safeProgress = hasTrack && safeDuration > 0 ? Math.Max(0, Math.Min(progress, safeDuration)) : 0;
+            bool hasTrack;
+            long safeDuration;
+            long safeProgress;
+            bool isPaused;
+            ComputePlaybackStatus(state, out currentId, out hasTrack, out safeDuration, out safeProgress, out isPaused);
             var payload = new Dictionary<string, object>
             {
                 { "update_playing_status", new Dictionary<string, object>
@@ -592,7 +498,8 @@ namespace BetterRadio
                                 { "progress_ms", safeProgress.ToString() },
                                 { "duration_ms", safeDuration.ToString() },
                                 { "paused", isPaused },
-                                { "playback_speed", 1.0 }
+                                { "playback_speed", 1.0 },
+                                { "version", VersionBlock() }
                             }
                         }
                     }
@@ -603,26 +510,29 @@ namespace BetterRadio
 
         private string QueueSig()
         {
-            lock (_shared)
+            TrackListState state = _session.GetState();
+            IList<ITrack> queue = state.Queue;
+            var sb = new StringBuilder();
+            string currentId = state.CurrentTrack != null ? (state.CurrentTrack.Id ?? "") : "";
+            sb.Append(state.CurrentIndex).Append(':').Append(currentId).Append(':').Append(queue != null ? queue.Count : 0);
+            if (queue != null)
             {
-                var sb = new StringBuilder();
-                sb.Append(_shared.CurrentIndex).Append(':').Append(_shared.CurrentId).Append(':').Append(_shared.Queue.Count);
-                for (int i = 0; i < _shared.Queue.Count; i++) sb.Append('|').Append(_shared.Queue[i].Id);
-                return sb.ToString();
+                for (int i = 0; i < queue.Count; i++)
+                    sb.Append('|').Append(queue[i] != null ? (queue[i].Id ?? "") : "");
             }
+            return sb.ToString();
         }
 
         private string TitleSig()
         {
-            lock (_shared)
-            {
-                return _shared.CurrentId + ":" + _shared.DurationMs + ":" + _shared.ProgressBaseMs + ":" + _shared.Paused;
-            }
+            TrackListState state = _session.GetState();
+            string currentId = state.CurrentTrack != null ? (state.CurrentTrack.Id ?? "") : "";
+            return currentId + ":" + state.DurationMs + ":" + state.Paused;
         }
 
         private bool IsPaused()
         {
-            lock (_shared) return _shared.Paused;
+            return _session.Paused;
         }
 
         private void ApplyIncoming(string text, ref bool wasActive, ref string summary)
@@ -632,7 +542,9 @@ namespace BetterRadio
                 throw new Exception("server error: " + Json.Serialize(value["error"]));
 
             string activeId = Json.GetString(value, "active_device_id_optional") ?? "";
-            bool isActive = activeId == _deviceId;
+            // The server omits active_device_id_optional while this device is
+            // the active player; only an explicit other device id means passivity.
+            bool isActive = string.IsNullOrEmpty(activeId) || activeId == _deviceId;
 
             List<object> devices = Json.GetArray(value, "devices");
             if (devices != null)
@@ -656,18 +568,9 @@ namespace BetterRadio
                     if (volume.HasValue)
                     {
                         float v = (float)Math.Max(0.0, Math.Min(1.0, volume.Value));
-                        bool changed = false;
-                        lock (_shared)
+                        if (Math.Abs(_session.Gain - v) > 0.001f)
                         {
-                            if (Math.Abs(_shared.Volume - v) > 0.001f)
-                            {
-                                _shared.Volume = v;
-                                changed = true;
-                            }
-                        }
-                        if (changed)
-                        {
-                            try { RustBridge.SetStationGain(v); } catch { }
+                            try { _session.Gain = v; } catch { }
                         }
                     }
                 }
@@ -678,12 +581,9 @@ namespace BetterRadio
 
             if (!isActive && !string.IsNullOrEmpty(activeId) && wasActive)
             {
-                bool shouldPause;
-                lock (_shared) shouldPause = !_shared.Paused;
-                if (shouldPause)
+                if (!_session.Paused)
                 {
-                    _shared.SetPaused(true);
-                    try { RustBridge.SetStationPaused(true); } catch { }
+                    try { _session.Paused = true; } catch { }
                 }
             }
 
@@ -695,12 +595,9 @@ namespace BetterRadio
                 string author = statusVersion != null ? (Json.GetString(statusVersion, "device_id") ?? "") : "";
                 if (isActive && !string.IsNullOrEmpty(author) && author != _deviceId)
                 {
-                    bool currentPaused;
-                    lock (_shared) currentPaused = _shared.Paused;
-                    if (currentPaused != paused)
+                    if (_session.Paused != paused)
                     {
-                        _shared.SetPaused(paused);
-                        try { RustBridge.SetStationPaused(paused); } catch { }
+                        try { _session.Paused = paused; } catch { }
                     }
                 }
             }
@@ -714,8 +611,8 @@ namespace BetterRadio
                     string author = queueVersion != null ? (Json.GetString(queueVersion, "device_id") ?? "") : "";
                     int index = Json.GetInt(queue, "current_playable_index");
                     List<object> list = Json.GetArray(queue, "playable_list");
-                    string currentIdNow;
-                    lock (_shared) currentIdNow = _shared.CurrentId;
+                    ITrack currentTrack = _session.CurrentTrack;
+                    string currentIdNow = currentTrack != null ? (currentTrack.Id ?? "") : "";
                     string playableId = "";
                     if (list != null && index >= 0 && index < list.Count)
                     {
@@ -723,32 +620,66 @@ namespace BetterRadio
                         if (item != null) playableId = Json.GetString(item, "playable_id") ?? "";
                     }
                     // Ignore echoes of our own queue updates (author == our device id).
-                    bool needAdopt = author != _deviceId &&
+                    bool serverQueueDiffers = false;
+                    if (list != null && list.Count > 0 && !string.IsNullOrEmpty(currentIdNow))
+                    {
+                        IList<ITrack> localQueue = _session.Queue;
+                        if (localQueue == null || localQueue.Count != list.Count)
+                        {
+                            serverQueueDiffers = true;
+                        }
+                        else
+                        {
+                            if (index != _session.CurrentIndex) serverQueueDiffers = true;
+                            for (int i = 0; i < list.Count && !serverQueueDiffers; i++)
+                            {
+                                var item = list[i] as Dictionary<string, object>;
+                                string id = item != null ? (Json.GetString(item, "playable_id") ?? "") : "";
+                                ITrack local = localQueue[i];
+                                if (id != (local != null ? (local.Id ?? "") : ""))
+                                    serverQueueDiffers = true;
+                            }
+                        }
+                    }
+                    bool needAdopt = author != _deviceId && list != null &&
                         ((!string.IsNullOrEmpty(playableId) && !string.IsNullOrEmpty(currentIdNow) && playableId != currentIdNow) ||
+                         (!string.IsNullOrEmpty(currentIdNow) && serverQueueDiffers && !string.IsNullOrEmpty(author)) ||
                          (string.IsNullOrEmpty(author) && !string.IsNullOrEmpty(playableId) && playableId != currentIdNow));
-                    if (needAdopt && list != null)
+                    if (needAdopt && _adoptQueue != null)
                     {
                         var tracks = new List<YandexTrack>();
+                        int mappedIndex = 0;
+                        int sourceIndex = 0;
                         for (int i = 0; i < list.Count; i++)
                         {
                             var item = list[i] as Dictionary<string, object>;
                             if (item == null) continue;
-                            object idObj;
-                            if (!item.TryGetValue("playable_id", out idObj) || idObj == null) continue;
-                            string id = idObj.ToString();
+                            string id = Json.GetString(item, "playable_id") ?? "";
                             if (string.IsNullOrEmpty(id)) continue;
+                            string batchId = "";
+                            Dictionary<string, object> trackInfo = Json.GetObject(item, "track_info");
+                            if (trackInfo != null)
+                                batchId = Json.GetString(trackInfo, "batch_id_optional") ?? "";
                             tracks.Add(new YandexTrack
                             {
                                 Id = id,
+                                AlbumId = Json.GetString(item, "album_id_optional") ?? "",
                                 Title = Json.GetString(item, "title") ?? "Unknown",
                                 Artist = "",
-                                DurationMs = 0
+                                DurationMs = 0,
+                                CoverUrl = Json.GetString(item, "cover_url_optional") ?? "",
+                                BatchId = batchId,
+                                Source = Json.GetString(item, "from") ?? YandexMusicApi.WaveSource
                             });
+                            if (i == index) mappedIndex = tracks.Count - 1;
+                            sourceIndex = i;
                         }
-                        bool restart;
-                        if (_shared.AdoptQueue(tracks, index, out restart) && restart)
+                        if (index > sourceIndex) mappedIndex = tracks.Count - 1;
+                        if (tracks.Count > 0)
                         {
-                            try { RustBridge.SkipStation(); } catch { }
+                            if (mappedIndex < 0) mappedIndex = 0;
+                            if (mappedIndex >= tracks.Count) mappedIndex = tracks.Count - 1;
+                            try { _adoptQueue(tracks, mappedIndex); } catch { }
                         }
                     }
                 }
@@ -757,14 +688,13 @@ namespace BetterRadio
             wasActive = isActive;
             if (isActive)
             {
-                int idx;
-                lock (_shared) idx = _shared.CurrentIndex;
+                int idx = _session.CurrentIndex;
                 summary = "connected active=yes index=" + idx;
             }
-            else if (string.IsNullOrEmpty(activeId))
-                summary = "connected active=none";
             else
+            {
                 summary = "connected active=" + activeId;
+            }
         }
 
         private static string MakeDeviceId(string token)

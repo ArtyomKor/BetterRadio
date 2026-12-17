@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 
 namespace BetterRadio.Api
 {
@@ -238,26 +241,60 @@ namespace BetterRadio.Api
             Dictionary<string, string> headers,
             int timeoutMs)
         {
-            var sb = new System.Text.StringBuilder();
-            bool first = true;
-            if (fields != null)
-            {
-                foreach (var pair in fields)
-                {
-                    if (!first) sb.Append('&');
-                    first = false;
-                    sb.Append(Uri.EscapeDataString(pair.Key ?? ""));
-                    sb.Append('=');
-                    sb.Append(Uri.EscapeDataString(pair.Value ?? ""));
-                }
-            }
             return Request(
                 "POST",
                 url,
-                sb.ToString(),
+                EncodeForm(fields),
                 "application/x-www-form-urlencoded",
                 headers,
                 timeoutMs);
+        }
+
+        internal static string EncodeForm(Dictionary<string, string> fields)
+        {
+            if (fields == null || fields.Count == 0) return "";
+            var sb = new StringBuilder();
+            bool first = true;
+            foreach (var pair in fields)
+            {
+                if (!first) sb.Append('&');
+                first = false;
+                sb.Append(Uri.EscapeDataString(pair.Key ?? ""));
+                sb.Append('=');
+                sb.Append(Uri.EscapeDataString(pair.Value ?? ""));
+            }
+            return sb.ToString();
+        }
+
+        internal static Dictionary<string, string> ParseQuery(string query)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(query)) return result;
+            string text = query[0] == '?' ? query.Substring(1) : query;
+            string[] pairs = text.Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                string pair = pairs[i];
+                if (pair.Length == 0) continue;
+                int eq = pair.IndexOf('=');
+                string key = eq >= 0 ? pair.Substring(0, eq) : pair;
+                string value = eq >= 0 ? pair.Substring(eq + 1) : "";
+                try
+                {
+                    key = Uri.UnescapeDataString(key.Replace('+', ' '));
+                    value = Uri.UnescapeDataString(value.Replace('+', ' '));
+                }
+                catch { }
+                if (!result.ContainsKey(key)) result[key] = value;
+            }
+            return result;
+        }
+
+        internal static string GetQueryParam(string query, string key)
+        {
+            if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(key)) return "";
+            string value;
+            return ParseQuery(query).TryGetValue(key, out value) ? value : "";
         }
 
         /// <summary>Default number of bytes prefetched from the start of a track (1 MiB).</summary>
@@ -281,10 +318,19 @@ namespace BetterRadio.Api
         /// </summary>
         public static bool Prefetch(string url, int maxBytes)
         {
+            return Prefetch(url, maxBytes, null);
+        }
+
+        /// <summary>
+        /// Same as <see cref="Prefetch(string, int)"/>, with optional per-track
+        /// HTTP headers (for example a provider-specific User-Agent).
+        /// </summary>
+        public static bool Prefetch(string url, int maxBytes, Dictionary<string, string> headers)
+        {
             if (string.IsNullOrEmpty(url)) return false;
             try
             {
-                return RustBridge.PrefetchUrl(url, maxBytes);
+                return RustBridge.PrefetchUrl(url, maxBytes, TrackHeaders.ToJson(headers));
             }
             catch
             {
@@ -294,34 +340,85 @@ namespace BetterRadio.Api
 
         /// <summary>
         /// Starts a one-shot loopback HTTP callback listener (127.0.0.1:port)
-        /// in the native core and waits for the first request. Useful for OAuth
-        /// redirect_uri callbacks without using System.Net in C#.
+        /// using a local TCP socket and waits for the first request. Used for
+        /// OAuth redirect_uri callbacks; no external network/TLS is involved.
         /// </summary>
         public static HttpCallbackResult WaitCallback(int port, int timeoutMs)
         {
             var result = new HttpCallbackResult();
-            string json;
+            if (port < 1 || port > 65535)
+            {
+                result.Error = "Invalid callback port";
+                return result;
+            }
+            int timeout = timeoutMs <= 0 ? 300000 : Math.Max(1000, Math.Min(600000, timeoutMs));
+            Socket listener = null;
             try
             {
-                json = RustBridge.WaitHttpCallback(port, timeoutMs);
+                listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                listener.Bind(new IPEndPoint(IPAddress.Loopback, port));
+                listener.Listen(1);
+                DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeout);
+                while (!listener.Poll(20 * 1000, SelectMode.SelectRead))
+                {
+                    if (DateTime.UtcNow >= deadline)
+                    {
+                        result.Error = "Callback timeout";
+                        return result;
+                    }
+                }
+                using (Socket client = listener.Accept())
+                {
+                    client.ReceiveTimeout = 3000;
+                    client.SendTimeout = 3000;
+                    byte[] buffer = new byte[8192];
+                    int read = 0;
+                    try { read = client.Receive(buffer); } catch { }
+                    string request = Encoding.UTF8.GetString(buffer, 0, read);
+                    int lineEnd = request.IndexOf('\n');
+                    string firstLine = (lineEnd >= 0 ? request.Substring(0, lineEnd) : request).Trim();
+                    string[] parts = firstLine.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    string method = parts.Length > 0 ? parts[0] : "";
+                    string target = parts.Length > 1 ? parts[1] : "";
+                    string path = target;
+                    string query = "";
+                    int q = target.IndexOf('?');
+                    if (q >= 0)
+                    {
+                        path = target.Substring(0, q);
+                        query = target.Substring(q + 1);
+                    }
+                    string body = "OK. You can close this window.";
+                    byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+                    string head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
+                        bodyBytes.Length + "\r\nConnection: close\r\n\r\n";
+                    try
+                    {
+                        byte[] headBytes = Encoding.UTF8.GetBytes(head);
+                        client.Send(headBytes);
+                        client.Send(bodyBytes);
+                    }
+                    catch { }
+                    result.Ok = true;
+                    result.Method = method;
+                    result.Path = path;
+                    result.Query = query;
+                    result.Target = target;
+                }
             }
             catch (Exception ex)
             {
-                result.Error = ex.GetType().Name + ": " + ex.Message;
-                return result;
+                result.Error = port > 0
+                    ? "Failed to bind 127.0.0.1:" + port + ": " + ex.Message
+                    : ex.Message;
             }
-            if (string.IsNullOrEmpty(json))
+            finally
             {
-                result.Error = "Empty response from native callback listener";
-                return result;
+                if (listener != null)
+                {
+                    try { listener.Close(); } catch { }
+                }
             }
-            Dictionary<string, object> data = Json.ParseObject(json);
-            result.Ok = Json.GetBool(data, "ok");
-            result.Error = Json.GetString(data, "error") ?? "";
-            result.Method = Json.GetString(data, "method") ?? "";
-            result.Path = Json.GetString(data, "path") ?? "";
-            result.Query = Json.GetString(data, "query") ?? "";
-            result.Target = Json.GetString(data, "target") ?? "";
             return result;
         }
     }

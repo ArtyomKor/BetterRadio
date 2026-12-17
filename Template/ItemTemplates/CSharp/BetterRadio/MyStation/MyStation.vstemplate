@@ -2,7 +2,7 @@
 <VSTemplate Version="3.0.0" Type="Item" xmlns="http://schemas.microsoft.com/developer/vstemplate/2005" xmlns:sdk="http://schemas.microsoft.com/developer/vstemplate-sdkextension/2010">
   <TemplateData>
     <Name>BetterRadio Station</Name>
-    <Description>Example RadioStation implementation for BetterRadio</Description>
+    <Description>Example TrackListStation implementation for BetterRadio</Description>
     <TemplateID>1a4c9f5e-8d2b-4b6a-a3f7-5c9e2d1b7a61</TemplateID>
     <ProjectType>CSharp</ProjectType>
     <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>

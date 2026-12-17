@@ -2,15 +2,15 @@
 //!
 //! External and built-in C# station modules talk to this module through the
 //! `station_*` FFI. Available backends:
-//! - `yandex` - built-in Yandex Music worker (rotor + Ynison), see `yandex.rs`
-//! - `spotify` - built-in Spotify WebView2 + WASAPI loopback capture
+//! - `spotify` - hidden Spotify WebView2 + WASAPI loopback capture
 //! - `url` - generic URL queue: C# enqueues tracks (`station_url_enqueue`)
 //! - `pcm` - generic PCM sink: C# writes interleaved stereo f32 samples
 //!
 //! All backends share the same ring buffer, pause/gain controls and playback
 //! status, so C# modules can plug new stations in without writing Rust.
-//! URL tracks may specify an optional start offset (milliseconds): the decoder
-//! skips that much audio so stations can resume or tune in mid-track.
+//! URL tracks may specify optional HTTP headers (JSON object) and a start
+//! offset in milliseconds: the decoder skips that much audio so stations can
+//! resume or tune in mid-track.
 
 use std::os::raw::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,6 +19,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use reqwest::header::HeaderMap;
 use ringbuf::HeapProd;
 use ringbuf::traits::Producer;
 
@@ -28,7 +29,7 @@ use crate::audio::{
 };
 use crate::crossfade::AudioWriter;
 use crate::ffi::c_str_to_string;
-use crate::http::build_audio_client;
+use crate::http::{build_audio_client, parse_request_headers};
 use crate::status::set_playback_info;
 use crate::types::TrackInfo;
 
@@ -38,6 +39,7 @@ struct UrlTrack {
     extension: String,
     title: String,
     artist: String,
+    headers: HeaderMap,
     start_ms: u64,
 }
 
@@ -95,8 +97,6 @@ fn url_worker(
             id: track.id,
             title: track.title,
             artist: track.artist,
-            url: String::new(),
-            extension: "",
         };
         set_playback_info("playing", None, Some(&info));
         if track.start_ms > 0 {
@@ -108,6 +108,7 @@ fn url_worker(
             &track.url,
             &track.extension,
             track.start_ms,
+            &track.headers,
             &mut writer,
         ) {
             Ok(DecodeOutcome::Finished) => {
@@ -215,6 +216,7 @@ fn enqueue_url_track(
     extension: *const c_char,
     title: *const c_char,
     artist: *const c_char,
+    headers_json: *const c_char,
     start_ms: i64,
 ) -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -222,12 +224,18 @@ fn enqueue_url_track(
         if url.is_empty() {
             return false;
         }
+        let headers_text = c_str_to_string(headers_json).unwrap_or_default();
+        let headers = match parse_request_headers(&headers_text) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
         let track = UrlTrack {
             id: c_str_to_string(id).unwrap_or_default(),
             url,
             extension: c_str_to_string(extension).unwrap_or_default(),
             title: c_str_to_string(title).unwrap_or_default(),
             artist: c_str_to_string(artist).unwrap_or_default(),
+            headers,
             start_ms: start_ms.max(0) as u64,
         };
         let guard = match URL_TX.lock() {
@@ -252,8 +260,9 @@ pub extern "C" fn station_url_enqueue(
     extension: *const c_char,
     title: *const c_char,
     artist: *const c_char,
+    headers_json: *const c_char,
 ) -> bool {
-    enqueue_url_track(id, url, extension, title, artist, 0)
+    enqueue_url_track(id, url, extension, title, artist, headers_json, 0)
 }
 
 #[unsafe(no_mangle)]
@@ -263,9 +272,10 @@ pub extern "C" fn station_url_enqueue_at(
     extension: *const c_char,
     title: *const c_char,
     artist: *const c_char,
+    headers_json: *const c_char,
     start_ms: i64,
 ) -> bool {
-    enqueue_url_track(id, url, extension, title, artist, start_ms)
+    enqueue_url_track(id, url, extension, title, artist, headers_json, start_ms)
 }
 
 #[unsafe(no_mangle)]
@@ -291,56 +301,22 @@ pub extern "C" fn station_pcm_write(data: *const f32, sample_count: i32) -> i32 
         let Some(sink) = guard.as_mut() else {
             return 0;
         };
-        for &sample in samples {
-            loop {
-                if sink.stop.load(Ordering::SeqCst) {
-                    return written;
-                }
-                match sink.producer.try_push(sample) {
-                    Ok(()) => {
-                        written += 1;
-                        break;
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
-                }
+        let mut offset = 0usize;
+        while offset < samples.len() {
+            if sink.stop.load(Ordering::SeqCst) {
+                break;
             }
+            let pushed = sink.producer.push_slice(&samples[offset..]);
+            if pushed > 0 {
+                offset += pushed;
+                written += pushed as i32;
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
         written
     }));
     result.unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn station_set_status(
-    state: *const c_char,
-    title: *const c_char,
-    artist: *const c_char,
-    error: *const c_char,
-) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let state = c_str_to_string(state).unwrap_or_default();
-        let title = c_str_to_string(title).unwrap_or_default();
-        let artist = c_str_to_string(artist).unwrap_or_default();
-        let error = c_str_to_string(error).unwrap_or_default();
-        let err = if error.is_empty() { None } else { Some(error) };
-        let track = if title.is_empty() {
-            None
-        } else {
-            Some(TrackInfo {
-                id: String::new(),
-                title,
-                artist,
-                url: String::new(),
-                extension: "",
-            })
-        };
-        let state = if state.is_empty() {
-            "idle"
-        } else {
-            state.as_str()
-        };
-        set_playback_info(state, err, track.as_ref());
-    }));
 }
 
 #[cfg(test)]
@@ -374,8 +350,10 @@ mod tests {
             empty.as_ptr(),
             empty.as_ptr(),
             empty.as_ptr(),
+            empty.as_ptr(),
         ));
         assert!(!station_url_enqueue_at(
+            empty.as_ptr(),
             empty.as_ptr(),
             empty.as_ptr(),
             empty.as_ptr(),

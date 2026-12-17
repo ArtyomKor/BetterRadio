@@ -12,6 +12,11 @@ namespace BetterRadio.Api
         private StationContext _context;
         protected StationContext Context { get { return _context; } }
 
+        internal StationAudio AudioForStatus
+        {
+            get { return _context != null ? _context.Audio : null; }
+        }
+
         public virtual StationAvailability GetAvailability()
         {
             return StationAvailability.Available;
@@ -27,6 +32,33 @@ namespace BetterRadio.Api
         }
 
         public virtual void Tick() { }
+
+        /// <summary>
+        /// Called when the game is quitting. Stations should stop background
+        /// network/listener threads here but must not block the shutdown.
+        /// </summary>
+        internal virtual void OnApplicationQuit() { }
+
+        /// <summary>
+        /// Optional station-specific UI shown in the shared in-game BetterRadio
+        /// window (F8). The core already renders now-playing info, playback
+        /// controls, queue/history for TrackListStation; override this to add
+        /// charts, playlists, settings or other station controls.
+        /// </summary>
+        public virtual void BuildWindowUi(StationWindowPanel panel) { }
+
+        /// <summary>
+        /// True when <see cref="BuildWindowUi"/> draws its own scrollable area
+        /// that needs extra vertical space below the common track list.
+        /// </summary>
+        public virtual bool HasCustomWindowContent { get { return false; } }
+
+        /// <summary>
+        /// True when the station appears as a tab in the shared in-game
+        /// BetterRadio window (F8). Stations can override this to hide their
+        /// tab while remaining tuned/playable on the radio.
+        /// </summary>
+        public virtual bool ShowInWindow { get { return true; } }
 
         /// <summary>
         /// Called once after the game world has loaded, before any radio is

@@ -192,6 +192,16 @@ namespace BetterRadio
             return result;
         }
 
+        internal static void NotifyApplicationQuit()
+        {
+            List<RadioStation> stations = GetAll();
+            for (int i = 0; i < stations.Count; i++)
+            {
+                if (stations[i] == null) continue;
+                try { stations[i].OnApplicationQuit(); } catch { }
+            }
+        }
+
         internal static void BuildSettings()
         {
             List<Action<StationSettingsPanel>> copy;

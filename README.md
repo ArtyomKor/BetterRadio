@@ -12,19 +12,19 @@ In-game radio mod for **My Summer Car / My Winter Car** (MSCLoader 1.4.2, Unity 
 | **76.0–77.0 MHz** | Yandex Music — “My Wave” | Yandex Music Android API (OAuth Device Flow), MP3 streamed and decoded in Rust with Symphonia |
 | **85.0–86.0 MHz** | Spotify | Official Spotify web player or Spotify Premium OAuth + Web API/Web Playback SDK in a hidden WebView2 window; audio captured with WASAPI Process Loopback |
 
-Outside these bands the vanilla radio (including atmospheric static) is untouched. On our bands the mod feeds PCM through the game's **native radio path**: the stream is assigned to the game's `RADIO/RadioChannels/Static` AudioSource, so 3D position (`SoundSpeaker`), volume knob, radio filters and distance falloff all remain native. Static is muted only while a station is actually active; without a Yandex token or a Spotify web login the interference remains.
+Outside these bands the vanilla radio (including atmospheric static) is untouched. On our bands the mod feeds PCM through the game's **native radio path**: the stream is assigned to the game's `RADIO/RadioChannels/Static` AudioSource, and its loudness, 3D range and spatial blend are matched to the vanilla `Channel1`/`Folk` sources, so 3D position (`SoundSpeaker`), the car volume knob, radio filters and distance falloff all remain native. While a station is active the other vanilla sources (`Channel1`, `Folk`, `StaticAntenna`) are muted and restored on stop; without a Yandex token or a Spotify web login the vanilla interference remains.
 
 ## Features
 
-- **Common in-game window (F8)**: now playing, pause/skip/previous controls, current queue and play history (click an old track to replay it) for every station. Stations can extend it via the public `BuildWindowUi(StationWindowPanel)` API.
-- **YouTube**: paste a playlist/mix link in the common window (F8), see the track list, play any track, reorder/remove tracks, loop; audio is resolved and streamed directly without an account. The mod also advertises itself on the local network via DIAL/SSDP as **BetterRadio** and shows a YouTube **TV pairing code** in the window, so the YouTube mobile app can cast/control the station.
+- **Common in-game window (F8)**: now playing, pause/skip/previous icon controls, and one chronological queue/history list for every `TrackListStation` (current track is highlighted and auto-scrolled; click any track to play it). The window has tabs for stations that opt in (`ShowInWindow`) and station-specific sections via the public `BuildWindowUi(StationWindowPanel)` API.
+- **YouTube**: paste a playlist/mix link in the common window (F8) and press Load; while the radio is tuned to YouTube, the playlist is shown in the unified queue/history list, any track can be clicked to play, and the playlist loops continuously with a random tune-in start. Audio is resolved and streamed directly without an account (preferring the iOS InnerTube producer client for reliable Range requests). The mod also advertises itself on the local network via DIAL/SSDP as **BetterRadio** and shows a YouTube **TV pairing code** in the window, so the YouTube mobile app can cast/control the station.
 - **Yandex Music** without Plus limits: Device Flow login, continuous “My Wave” batches (all ~5 tracks from each rotor response), 100-track recent history deduplication, 2-second crossfade.
 - **Spotify (two modes)**: the legacy mode uses the official web player in WebView2 (cookies login); the Premium mode signs in with OAuth PKCE in the browser, checks the Premium subscription/API market via Spotify Web API, and controls playback with the official Web Playback SDK. Both keep account, recommendations/ads and Widevine DRM inside WebView2 and capture only the WebView2 process tree audio via Windows WASAPI Process Loopback. While playing, the WebView2 mixer volume is temporarily lowered to -80 dB (the float stream is still captured and amplified back in Rust) and restored on stop, so the music is audible only through the car radio.
-- **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); output through the game's `Static` AudioSource and its filters.
+- **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); transparent unity-gain output with a soft limiter only above 0.98; output through the game's `Static` AudioSource with vanilla loudness, 3D range/spatial blend and filters.
 - **Home stereo / boombox, in-car CD player & portable radio**: separate `YOUTUBE`, `YANDEX` and `SPOTIFY` stations in their channel cycle (the boombox and CD player show them on the LCD; the portable radio keeps its two vanilla channels and inserts the custom stations between them), preserving all vanilla stations and volume knobs.
 - **Single-file install**: `radio_core.dll` is LZ4-compressed, XOR-obfuscated and embedded in `BetterRadio.dll`, extracted next to `BetterRadio.dll` in `Mods` as `radio_core_<hash>.extra` (falling back to `%TEMP%\BetterRadio` if `Mods` is not writable) and loaded with `LoadLibraryW`. Users copy only `BetterRadio.dll` to `Mods`.
-- **Low-overhead WebView2 usage**: starts lazily only for Spotify/login; drops to `MemoryUsageLevel::Low` while paused.
-- **Settings**: Yandex login, Spotify login-window toggle and Spotify Premium browser sign-in, “Now playing” line, one **Skip track** button + rebindable **F6** keybind.
+- **Low-overhead WebView2 usage**: starts lazily on demand (and pre-initializes in the game menu when a saved Spotify web login exists); drops to `MemoryUsageLevel::Low` while paused.
+- **Settings**: Yandex login, Spotify login-window toggle and Spotify Premium browser sign-in, “Now playing” line, a **Skip track** button + rebindable **F6** keybind, and an **Open BetterRadio window** button + rebindable **F8** keybind.
 
 ## Requirements
 
@@ -178,15 +178,16 @@ Notes:
 
 Stations are pluggable modules that third-party mods can add by referencing `BetterRadio.dll`:
 
-- `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` registers a station at runtime (for example from another MSCLoader mod's `Mod_OnLoad`).
-- `RadioStation` describes the station (`StationDescriptor`: id, name, short LCD name, car frequency band, home-stereo / portable-radio flags, channel order), reports `GetAvailability()`, and implements `Start(StationContext)`, `Stop()`, `Skip()` and optional `Tick()` (called on the main thread every frame for all registered stations, even inactive ones, so modules can update settings UI).
-- `TrackListStation` is the easy way to build URL stations: implement `FetchTracks(int maxTracks)` returning a `TrackBatch` of up to 5 `ITrack` items (or use `StationTrack`); the core handles queueing, prefetching and playback. Set `TrackBatch.IsPlaylist` / `PlaylistComplete` for a bounded playlist — the core collects it, caches all tracks in RAM, shuffles and loops them until the station stops. `Session` (`TrackListSession`) exposes queue/playback state and controls (`PlayIndex`, `ReplaceQueue`, `Paused`, `Gain`, `PositionMs`) so a simple URL station can use Ynison-like remote synchronization.
+- `BetterRadio.Api.BetterRadioApi` provides `RegisterModule(IRadioStationModule)`, `RegisterStation(RadioStation)`, `UnregisterStation(string id)`, `GetStations()`, `ActiveStationId` and `ApiVersion`.
+- `RadioStation` describes the station (`StationDescriptor`: id, name, short LCD name, car frequency band and tolerance, home-stereo / portable-radio flags, channel order), reports `GetAvailability()`, and implements `Start(StationContext)`, `Stop()`, `Skip()` and optional `Tick()` (called on the main thread every frame for all registered stations, even inactive ones, so modules can update settings UI). `WarmUp()` is called once after the world loads; override `BuildWindowUi(StationWindowPanel)` to add station-specific controls, `HasCustomWindowContent` to reserve extra space for them, and `ShowInWindow` to hide the station tab while keeping it playable.
+- `TrackListStation` is the easy way to build URL stations: implement `FetchTracks(int maxTracks)` (called on a background thread, may run before `OnStart`) returning a `TrackBatch` of up to 5 `ITrack` items (or use `StationTrack`); the core handles queueing, prefetching, playlist caching and playback. Set `TrackBatch.IsPlaylist` / `PlaylistComplete` for a bounded playlist (up to 64 tracks, cached in RAM up to 16 MiB per track) — the core collects it, shuffles it and loops it until the station stops. Optional hooks: `OnStart(StationContext)` / `OnStop()`, `OnTrackChanged(ITrack, int)`, and `CanResolveTracks` / `ResolveTrack(ITrack)` for remote queues that provide only track IDs/titles. The first track on activation starts at a random offset (quick stop/start within 1.5 s resumes the same position); `ITrack.StartOffsetMs` and `ITrackHeaders` (per-track HTTP headers) are supported.
+- `TrackListStation.Session` (`TrackListSession`) exposes queue/playback state and controls: `Queue`, `History`, `CurrentTrack`, `CurrentIndex`, `State`, `Error`, `PositionMs`, `DurationMs`, `Paused`, `Gain`, `GetState()`, `PlayIndex`, `PlayTrack`, `ReplaceQueue(tracks, startIndex, startOffsetMs, loop, randomizeFirstTrack)` and `Skip()` — useful for Ynison-like remote synchronization.
 - `StationContext.Audio` provides two audio backends:
-  - **URL queue** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` streams HTTP(S) tracks (MP3/AAC/OGG/FLAC).
+  - **URL queue** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` (or `EnqueueTrack(track, startOffsetMs)`) streams HTTP(S) tracks (MP3/AAC/M4A/OGG/FLAC).
   - **PCM sink** — `StartPcmSink()` + `WritePcm(float[])` accepts interleaved stereo 44.1 kHz float samples produced by your C# code.
-- `StationContext.SetNowPlaying` / `SetStatus` / `ReportError` update the "Now playing" label and console; `IBetterRadioHost.AddSettingsSection` adds UI to the mod settings panel.
+- `StationContext` also provides `SetNowPlaying`, `SetStatus`, `ReportError`, `Log` and `LogError`; `IBetterRadioHost.AddSettingsSection` adds UI to the mod settings panel, and `StationWindowPanel` offers `AddHeader/AddText/AddSeparator/AddButton/AddSmallButton/AddTextField/AddToggle/BeginHorizontal/EndHorizontal/AddFlexibleSpace/AddSpace/BeginScrollView/EndScrollView` for the in-game window.
 - `BetterRadio.Api.Json` — built-in JSON parser/serializer for .NET 3.5 (objects, arrays, unicode escapes, typed getters, `Serialize`), so add-on mods do not need to bundle their own JSON library.
-- `BetterRadio.Api.Http` - HTTP client for add-on modules: `Http.Get/Post/PostForm/Request` return `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`), `Http.WaitCallback(port, timeoutMs)` provides a one-shot loopback OAuth callback listener, and `Http.Prefetch(url[, maxBytes])` downloads the beginning of an upcoming track in the background so URL-queue playback starts instantly. Cookies from `Set-Cookie` are stored in `Http.Cookies` (`CookieJar`, with `Save`/`Load` persistence) and sent automatically; `Http.Request(..., CookieJar)` supports a separate jar. `RadioStation.WarmUp()` is called once after the world loads; `StationAudio.PrefetchTrack(track)` is a convenience wrapper for the next two upcoming songs.
+- `BetterRadio.Api.Http` - HTTP client for add-on modules: `Http.Get/Post/PostForm/Request` return `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`, `IsSuccess`, `GetHeader`), `Http.WaitCallback(port, timeoutMs)` provides a one-shot loopback OAuth callback listener, and `Http.Prefetch(url[, maxBytes[, headers]])` downloads the beginning of an upcoming track in the background so URL-queue playback starts instantly. Cookies from `Set-Cookie` are stored in `Http.Cookies` (`CookieJar`, with `Save`/`Load` persistence) and sent automatically; `Http.Request(..., CookieJar)` supports a separate jar. `StationAudio.PrefetchTrack(track)` is a convenience wrapper for upcoming tracks.
 - `BetterRadio.Api.WebSocketConnection` - WebSocket client (`Connect`, `Send`, `Poll`, `Close`) for real-time APIs and remote control; uses stored cookies for the handshake and captures handshake `Set-Cookie`.
 
 Full third-party add-on example: [SoundCloudExample](https://github.com/ArtyomKor/SoundCloudExample) (OAuth PKCE, token storage, recommendations, URL-queue playback).
@@ -196,27 +197,29 @@ Minimal example:
 ```csharp
 using BetterRadio.Api;
 
-public sealed class ExampleStation : RadioStation
+public sealed class ExampleStation : TrackListStation
 {
     private readonly StationDescriptor _d = new StationDescriptor("example", "Example FM", "EXAMPLE")
     {
-        MinFrequencyMHz = 90.0f, MaxFrequencyMHz = 92.0f, ChannelOrder = 50
+        MinFrequencyMHz = 90.0f, MaxFrequencyMHz = 92.0f,
+        OnHomeStereo = true, OnPortableRadio = true, ChannelOrder = 50
     };
     public override StationDescriptor Descriptor { get { return _d; } }
 
-    public override bool Start(StationContext context)
+    public override TrackBatch FetchTracks(int maxTracks)
     {
-        if (!context.Audio.StartUrlQueue()) return false;
-        context.Audio.EnqueueTrack(new StationTrack("1", "https://example.com/stream.mp3", "mp3", "Track", "Artist", 0));
-        return true;
+        var batch = new TrackBatch();
+        for (int i = 0; i < maxTracks; i++)
+            batch.Add("https://example.com/track" + i + ".mp3", "Track " + i, "Artist", "mp3", 0);
+        return batch;
     }
-
-    public override void Stop() { if (Context != null) Context.Audio.Stop(); }
 }
 
 // In your mod setup:
 BetterRadioApi.RegisterStation(new ExampleStation());
 ```
+
+For custom audio pipelines or manual queue control, inherit `RadioStation` directly and implement `Start(StationContext)` / `Stop()` with `StationContext.Audio`; the VSIX wizard can generate a project for either `TrackListStation` (recommended) or `RadioStation`.
 
 Built-in UI/console strings are English by default and Russian when the game/OS language is Russian. Third-party modules can provide their own localized strings.
 

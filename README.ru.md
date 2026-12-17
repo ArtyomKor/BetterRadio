@@ -12,19 +12,19 @@
 | **76.0–77.0 МГц** | Яндекс Музыка — «Моя волна» | Android API Яндекс Музыки (OAuth Device Flow), MP3 скачивается и декодируется в Rust через Symphonia |
 | **85.0–86.0 МГц** | Spotify | Официальный веб-плеер Spotify или Spotify Premium через OAuth + Web API/Web Playback SDK в скрытом окне WebView2; звук захватывается через WASAPI Process Loopback |
 
-Вне этих диапазонов штатное радио (включая атмосферные помехи) работает как в оригинале. На наших частотах PCM подаётся через **штатный радиотракт игры**: поток назначается AudioSource `RADIO/RadioChannels/Static`, поэтому 3D-позиция (`SoundSpeaker`), ручка громкости, фильтры радио и затухание по расстоянию остаются родными. Помехи глушатся только пока станция реально активна; без токена Яндекса или входа в веб-плеер Spotify помехи остаются.
+Вне этих диапазонов штатное радио (включая атмосферные помехи) работает как в оригинале. На наших частотах PCM подаётся через **штатный радиотракт игры**: поток назначается AudioSource `RADIO/RadioChannels/Static`, а его громкость, 3D-дальность и пространственное смешивание подбираются под штатные источники `Channel1`/`Folk`, поэтому 3D-позиция (`SoundSpeaker`), ручка громкости автомобильного радио, фильтры радио и затухание по расстоянию остаются родными. Пока станция активна, остальные штатные источники (`Channel1`, `Folk`, `StaticAntenna`) глушатся и восстанавливаются при остановке; без токена Яндекса или входа в веб-плеер Spotify остаются штатные помехи.
 
 ## Возможности
 
-- **Общее игровое окно (F8)**: текущий трек, пауза/пропуск/назад, текущая очередь и история воспроизведения (клик по старому треку запускает его снова) для всех станций. Станции могут дополнять окно через публичный API `BuildWindowUi(StationWindowPanel)`.
-- **YouTube**: вставьте ссылку на плейлист/микс в общем окне (F8), смотрите список треков, запускайте любой трек, меняйте порядок/удаляйте треки, включайте повтор; звук резолвится и стримится напрямую без аккаунта. Мод также анонсирует себя в локальной сети через DIAL/SSDP как **BetterRadio** и показывает в окне **код ТВ** YouTube, поэтому приложение YouTube на телефоне может транслировать/управлять станцией.
+- **Общее игровое окно (F8)**: текущий трек, иконки паузы/пропуска/назад и единый хронологический список очереди и истории для каждой `TrackListStation` (текущий трек подсвечен и автоматически прокручивается в видимую область; клик по любому треку запускает его). В окне есть вкладки станций, которые не скрывают себя (`ShowInWindow`), и собственные секции через публичный API `BuildWindowUi(StationWindowPanel)`.
+- **YouTube**: вставьте ссылку на плейлист/микс в общем окне (F8) и нажмите «Загрузить»; когда радио настроено на YouTube, плейлист отображается в едином списке очереди/истории, любой трек можно запустить кликом, плейлист непрерывно зациклен и стартует со случайной позиции. Звук резолвится и стримится напрямую без аккаунта (с приоритетом iOS InnerTube producer-клиента для надёжных Range-запросов). Мод также анонсирует себя в локальной сети через DIAL/SSDP как **BetterRadio** и показывает в окне **код ТВ** YouTube, поэтому приложение YouTube на телефоне может транслировать/управлять станцией.
 - **Яндекс Музыка** без ограничений Плюса: вход через Device Flow, непрерывные пачки «Моей волны» (все ~5 треков из каждого ответа rotor), защита от повторов по истории из 100 треков, кроссфейд 2 секунды.
 - **Spotify (два режима)**: старый режим использует официальный веб-плеер в WebView2 (вход через cookies); режим Premium выполняет OAuth PKCE в браузере, проверяет подписку Premium и доступность API в регионе через Spotify Web API и управляет воспроизведением через официальный Web Playback SDK. Оба режима оставляют аккаунт, рекомендации/рекламу и Widevine DRM внутри WebView2 и захватывают только звук дерева процессов WebView2 через Windows WASAPI Process Loopback. На время воспроизведения громкость микшера WebView2 временно опускается до -80 дБ (float-поток при этом продолжает захватываться и усиливается обратно в Rust) и восстанавливается при остановке, поэтому музыка слышна только через автомобильное радио.
-- **Интеграция со штатным радио**: общий кольцевой буфер на 10 секунд стерео f32; потоковый `AudioClip` (`stream = true`, буфер 4096 фреймов); вывод через штатный `Static` AudioSource и его фильтры.
+- **Интеграция со штатным радио**: общий кольцевой буфер на 10 секунд стерео f32; потоковый `AudioClip` (`stream = true`, буфер 4096 фреймов); прозрачное усиление 1:1 с мягким лимитером только выше 0.98; вывод через штатный `Static` AudioSource со штатной громкостью, 3D-дальностью/пространственным смешиванием и фильтрами.
 - **Домашний стерео/бумбокс, CD-плеер в машине и портативное радио**: отдельные станции `YOUTUBE`, `YANDEX` и `SPOTIFY` в цикле каналов (бумбокс и CD-плеер показывают их на LCD; портативное радио сохраняет две штатные станции и вставляет пользовательские станции между ними), все штатные каналы и ручки громкости продолжают работать.
 - **Установка одним файлом**: `radio_core.dll` сжимается LZ4, обфусцируется XOR и встраивается в `BetterRadio.dll`, при запуске распаковывается рядом с `BetterRadio.dll` в `Mods` как `radio_core_<hash>.extra` (с откатом в `%TEMP%\BetterRadio`, если папка `Mods` недоступна для записи) и загружается через `LoadLibraryW`. В `Mods` нужно копировать только `BetterRadio.dll`.
-- **Экономное использование WebView2**: запускается лениво только для Spotify/входа; на паузе переводится в `MemoryUsageLevel::Low`.
-- **Настройки**: вход в Яндекс, кнопка окна входа Spotify и вход в Spotify Premium через браузер, строка «Сейчас играет», одна кнопка **«Пропустить трек»** и переназначаемая клавиша **F6**.
+- **Экономное использование WebView2**: запускается лениво по необходимости (и предварительно инициализируется в меню игры, если сохранён вход в веб-плеер Spotify); на паузе переводится в `MemoryUsageLevel::Low`.
+- **Настройки**: вход в Яндекс, кнопка окна входа Spotify и вход в Spotify Premium через браузер, строка «Сейчас играет», кнопка **«Пропустить трек»** + переназначаемая клавиша **F6**, а также кнопка **«Открыть окно BetterRadio»** + переназначаемая клавиша **F8**.
 
 ## Требования
 
@@ -178,15 +178,16 @@ Spotify: WebView2 (официальный веб-плеер) → звук дер
 
 Станции подключаются как модули: сторонний мод может добавить свою станцию, ссылаясь на `BetterRadio.dll`:
 
-- `BetterRadio.Api.BetterRadioApi.RegisterModule(IRadioStationModule)` / `RegisterStation(RadioStation)` регистрирует станцию во время работы игры (например, в `Mod_OnLoad` другого мода MSCLoader).
-- `RadioStation` описывает станцию (`StationDescriptor`: id, название, короткая надпись на LCD, диапазон автомобильного радио, флаги домашней стереосистемы / портативного радио, порядок в цикле каналов), сообщает `GetAvailability()` и реализует `Start(StationContext)`, `Stop()`, `Skip()` и необязательный `Tick()` (вызывается в главном потоке каждый кадр для всех зарегистрированных станций, даже неактивных — удобно для обновления UI настроек).
-- `TrackListStation` — простой способ делать URL-станции: реализуйте `FetchTracks(int maxTracks)`, возвращая `TrackBatch` до 5 треков `ITrack` (или `StationTrack`); ядро само занимается очередью, прогревом и воспроизведением. Для ограниченного плейлиста задайте `TrackBatch.IsPlaylist` / `PlaylistComplete` — ядро соберёт весь список, закэширует треки в ОЗУ, перемешает и будет зацикливать до остановки станции. `Session` (`TrackListSession`) открывает очередь/состояние воспроизведения и управление (`PlayIndex`, `ReplaceQueue`, `Paused`, `Gain`, `PositionMs`), чтобы простая URL-станция могла использовать удалённую синхронизацию в стиле Ynison.
+- `BetterRadio.Api.BetterRadioApi` предоставляет `RegisterModule(IRadioStationModule)`, `RegisterStation(RadioStation)`, `UnregisterStation(string id)`, `GetStations()`, `ActiveStationId` и `ApiVersion`.
+- `RadioStation` описывает станцию (`StationDescriptor`: id, название, короткая надпись на LCD, диапазон и допуск частоты автомобильного радио, флаги домашней стереосистемы / портативного радио, порядок в цикле каналов), сообщает `GetAvailability()` и реализует `Start(StationContext)`, `Stop()`, `Skip()` и необязательный `Tick()` (вызывается в главном потоке каждый кадр для всех зарегистрированных станций, даже неактивных — удобно для обновления UI настроек). `WarmUp()` вызывается один раз после загрузки мира; переопределите `BuildWindowUi(StationWindowPanel)` для своих элементов, `HasCustomWindowContent` для резервирования места под них и `ShowInWindow`, чтобы скрыть вкладку станции, оставив её доступной на радио.
+- `TrackListStation` — простой способ делать URL-станции: реализуйте `FetchTracks(int maxTracks)` (вызывается в фоновом потоке, может выполниться до `OnStart`), возвращая `TrackBatch` до 5 треков `ITrack` (или `StationTrack`); ядро само занимается очередью, прогревом, кэшированием плейлистов и воспроизведением. Для ограниченного плейлиста задайте `TrackBatch.IsPlaylist` / `PlaylistComplete` (до 64 треков, кэш в ОЗУ до 16 МиБ на трек) — ядро соберёт список, перемешает и будет зацикливать его до остановки станции. Необязательные хуки: `OnStart(StationContext)` / `OnStop()`, `OnTrackChanged(ITrack, int)` и `CanResolveTracks` / `ResolveTrack(ITrack)` для удалённых очередей, где есть только ID/названия треков. Первый трек при включении стартует со случайной позиции (быстрое выключение/включение в течение 1.5 с продолжает с той же позиции); поддерживаются `ITrack.StartOffsetMs` и `ITrackHeaders` (HTTP-заголовки на трек).
+- `TrackListStation.Session` (`TrackListSession`) открывает состояние и управление очередью/воспроизведением: `Queue`, `History`, `CurrentTrack`, `CurrentIndex`, `State`, `Error`, `PositionMs`, `DurationMs`, `Paused`, `Gain`, `GetState()`, `PlayIndex`, `PlayTrack`, `ReplaceQueue(tracks, startIndex, startOffsetMs, loop, randomizeFirstTrack)` и `Skip()` — удобно для удалённой синхронизации в стиле Ynison.
 - `StationContext.Audio` даёт два аудиобэкенда:
-  - **очередь URL** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` воспроизводит HTTP(S)-треки (MP3/AAC/OGG/FLAC);
+  - **очередь URL** — `StartUrlQueue()` + `EnqueueTrack(StationTrack)` (или `EnqueueTrack(track, startOffsetMs)`) воспроизводит HTTP(S)-треки (MP3/AAC/M4A/OGG/FLAC);
   - **PCM-приёмник** — `StartPcmSink()` + `WritePcm(float[])` принимает чередующиеся стерео-сэмплы 44.1 кГц, которые ваш C#-код генерирует сам.
-- `StationContext.SetNowPlaying` / `SetStatus` / `ReportError` обновляют строку «Сейчас играет» и консоль; `IBetterRadioHost.AddSettingsSection` добавляет настройки модуля в панель мода.
+- `StationContext` также предоставляет `SetNowPlaying`, `SetStatus`, `ReportError`, `Log` и `LogError`; `IBetterRadioHost.AddSettingsSection` добавляет настройки модуля в панель мода, а `StationWindowPanel` предлагает `AddHeader/AddText/AddSeparator/AddButton/AddSmallButton/AddTextField/AddToggle/BeginHorizontal/EndHorizontal/AddFlexibleSpace/AddSpace/BeginScrollView/EndScrollView` для игрового окна.
 - `BetterRadio.Api.Json` — встроенный JSON-парсер/сериализатор для .NET 3.5 (объекты, массивы, unicode-escape, типизированные геттеры, `Serialize`), чтобы аддонам не нужно было тащить свой JSON.
-- `BetterRadio.Api.Http` - HTTP-клиент для аддонов: `Http.Get/Post/PostForm/Request` возвращают `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`), `Http.WaitCallback(port, timeoutMs)` даёт одноразовый loopback-listener для OAuth-callback, а `Http.Prefetch(url[, maxBytes])` заранее скачивает начало следующего трека в фоне, чтобы переключение в URL-очереди было мгновенным. Cookie из `Set-Cookie` сохраняются в `Http.Cookies` (`CookieJar`, с сохранением через `Save`/`Load`) и отправляются автоматически; `Http.Request(..., CookieJar)` позволяет использовать отдельный jar. `RadioStation.WarmUp()` вызывается один раз после загрузки мира; `StationAudio.PrefetchTrack(track)` — удобная обёртка для двух следующих песен.
+- `BetterRadio.Api.Http` - HTTP-клиент для аддонов: `Http.Get/Post/PostForm/Request` возвращают `HttpResponse` (`Ok`, `StatusCode`, `Body`, `Error`, `Headers`, `SetCookies`, `IsSuccess`, `GetHeader`), `Http.WaitCallback(port, timeoutMs)` даёт одноразовый loopback-listener для OAuth-callback, а `Http.Prefetch(url[, maxBytes[, headers]])` заранее скачивает начало следующего трека в фоне, чтобы переключение в URL-очереди было мгновенным. Cookie из `Set-Cookie` сохраняются в `Http.Cookies` (`CookieJar`, с сохранением через `Save`/`Load`) и отправляются автоматически; `Http.Request(..., CookieJar)` позволяет использовать отдельный jar. `StationAudio.PrefetchTrack(track)` — удобная обёртка для следующих треков.
 - `BetterRadio.Api.WebSocketConnection` - WebSocket-клиент (`Connect`, `Send`, `Poll`, `Close`) для real-time API и удалённого управления; подставляет сохранённые cookie в handshake и сохраняет `Set-Cookie` из handshake.
 
 Полный пример стороннего аддона: [SoundCloudExample](https://github.com/ArtyomKor/SoundCloudExample) (OAuth PKCE, хранение токенов, рекомендации, воспроизведение через URL-очередь).
@@ -196,27 +197,29 @@ Spotify: WebView2 (официальный веб-плеер) → звук дер
 ```csharp
 using BetterRadio.Api;
 
-public sealed class ExampleStation : RadioStation
+public sealed class ExampleStation : TrackListStation
 {
     private readonly StationDescriptor _d = new StationDescriptor("example", "Example FM", "EXAMPLE")
     {
-        MinFrequencyMHz = 90.0f, MaxFrequencyMHz = 92.0f, ChannelOrder = 50
+        MinFrequencyMHz = 90.0f, MaxFrequencyMHz = 92.0f,
+        OnHomeStereo = true, OnPortableRadio = true, ChannelOrder = 50
     };
     public override StationDescriptor Descriptor { get { return _d; } }
 
-    public override bool Start(StationContext context)
+    public override TrackBatch FetchTracks(int maxTracks)
     {
-        if (!context.Audio.StartUrlQueue()) return false;
-        context.Audio.EnqueueTrack(new StationTrack("1", "https://example.com/stream.mp3", "mp3", "Track", "Artist", 0));
-        return true;
+        var batch = new TrackBatch();
+        for (int i = 0; i < maxTracks; i++)
+            batch.Add("https://example.com/track" + i + ".mp3", "Track " + i, "Artist", "mp3", 0);
+        return batch;
     }
-
-    public override void Stop() { if (Context != null) Context.Audio.Stop(); }
 }
 
 // В настройках вашего мода:
 BetterRadioApi.RegisterStation(new ExampleStation());
 ```
+
+Для собственного аудиотракта или ручного управления очередью наследуйте `RadioStation` напрямую и реализуйте `Start(StationContext)` / `Stop()` через `StationContext.Audio`; мастер VSIX умеет генерировать проект под `TrackListStation` (рекомендуется) или `RadioStation`.
 
 Встроенные строки интерфейса и консоли по умолчанию английские, а для русскоязычных пользователей — русские. Сторонние модули могут задавать локализованные строки сами.
 

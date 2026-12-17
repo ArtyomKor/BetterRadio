@@ -81,6 +81,12 @@ namespace BetterRadio
             return Api.SpotifyWebCheckDone();
         }
 
+        /// <summary>True once the loaded Spotify web page itself has reported auth metadata.</summary>
+        public static bool IsSpotifyWebMetaReceived()
+        {
+            return Api.SpotifyWebMetaReceived();
+        }
+
         /// <summary>True while the Spotify login window is currently visible.</summary>
         public static bool IsSpotifyWebVisible()
         {

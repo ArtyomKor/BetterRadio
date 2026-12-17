@@ -58,7 +58,8 @@ static WEB_CHECK_DONE: AtomicBool = AtomicBool::new(false);
 static WEB_VISIBLE: AtomicBool = AtomicBool::new(false);
 static WEB_WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static WEB_WANT_PLAY: AtomicBool = AtomicBool::new(false);
-static WEB_AUTO_HIDDEN: AtomicBool = AtomicBool::new(false);
+static WEB_LOGIN_WATCH: AtomicBool = AtomicBool::new(false);
+static WEB_META_SEEN: AtomicBool = AtomicBool::new(false);
 static WEB_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static WEB_SDK_MODE: AtomicBool = AtomicBool::new(false);
 static WEB_SDK_TOKEN: Mutex<String> = Mutex::new(String::new());
@@ -92,7 +93,12 @@ const JS_INIT: &str = r#"
       var m=navigator.mediaSession && navigator.mediaSession.metadata;
       var logged=false;
       try {
-        logged = !location.pathname.startsWith('/login') && !!document.querySelector('[data-testid="user-widget-link"],[data-testid="user-widget-avatar"],[data-testid="user-widget-dropdown"]');
+        var host=(location.hostname||'').toLowerCase();
+        var path=(location.pathname||'').toLowerCase();
+        var loginPage = host.indexOf('accounts.spotify.com')>=0 ||
+          path.indexOf('login')>=0 || path.indexOf('signin')>=0 || path.indexOf('signup')>=0;
+        logged = host==='open.spotify.com' && !loginPage &&
+          !!document.querySelector('[data-testid="user-widget-link"],[data-testid="user-widget-avatar"],[data-testid="user-widget-dropdown"]');
       } catch(e) {}
       post({kind:'meta', title:(m&&m.title)||'', artist:(m&&m.artist)||'', state:(navigator.mediaSession&&navigator.mediaSession.playbackState)||'', logged:logged, url:location.href});
     } catch(e) {}
@@ -200,16 +206,22 @@ fn handle_ipc(msg: String) {
         return;
     }
     WEB_CHECK_DONE.store(true, Ordering::SeqCst);
+    WEB_META_SEEN.store(true, Ordering::SeqCst);
 
     let logged = json
         .get("logged")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     if logged {
-        WEB_LOGGED_IN.store(true, Ordering::SeqCst);
-        if !WEB_AUTO_HIDDEN.swap(true, Ordering::SeqCst) {
+        let was_logged = WEB_LOGGED_IN.swap(true, Ordering::SeqCst);
+        if WEB_LOGIN_WATCH.swap(false, Ordering::SeqCst) && !was_logged {
             WEB_WANT_VISIBLE.store(false, Ordering::SeqCst);
             send_event(WebEvent::Show(false));
+        }
+    } else {
+        WEB_LOGGED_IN.store(false, Ordering::SeqCst);
+        if WEB_VISIBLE.load(Ordering::SeqCst) && WEB_WANT_VISIBLE.load(Ordering::SeqCst) {
+            WEB_LOGIN_WATCH.store(true, Ordering::SeqCst);
         }
     }
 
@@ -247,6 +259,7 @@ pub fn ensure_webview() {
                     *err = Some(e.clone());
                 }
                 set_playback_info("error", Some(format!("WebView2: {e}")), None);
+                WEB_STARTED.store(false, Ordering::SeqCst);
                 WEB_CHECK_DONE.store(true, Ordering::SeqCst);
             }
         });
@@ -625,6 +638,7 @@ pub extern "C" fn spotify_web_toggle_window() -> bool {
     let result = catch_unwind(AssertUnwindSafe(|| {
         ensure_webview();
         let new_visibility = !WEB_VISIBLE.load(Ordering::SeqCst);
+        WEB_LOGIN_WATCH.store(false, Ordering::SeqCst);
         WEB_WANT_VISIBLE.store(new_visibility, Ordering::SeqCst);
         send_event(WebEvent::Show(new_visibility));
         new_visibility
@@ -652,6 +666,12 @@ pub extern "C" fn spotify_web_logged_in() -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn spotify_web_check_done() -> bool {
     WEB_CHECK_DONE.load(Ordering::SeqCst)
+}
+
+/// Returns true once the web page itself reported auth metadata (not merely a startup error).
+#[unsafe(no_mangle)]
+pub extern "C" fn spotify_web_meta_received() -> bool {
+    WEB_META_SEEN.load(Ordering::SeqCst)
 }
 
 /// Returns true while the Spotify login window is currently shown.
@@ -690,10 +710,21 @@ mod tests {
     fn detects_logged_in_flag_from_ipc() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         WEB_LOGGED_IN.store(false, Ordering::SeqCst);
-        WEB_AUTO_HIDDEN.store(true, Ordering::SeqCst);
+        WEB_LOGIN_WATCH.store(false, Ordering::SeqCst);
+        WEB_META_SEEN.store(false, Ordering::SeqCst);
+        WEB_VISIBLE.store(true, Ordering::SeqCst);
+        WEB_WANT_VISIBLE.store(true, Ordering::SeqCst);
+        handle_ipc("{\"kind\":\"meta\",\"logged\":false}".to_string());
+        assert!(!WEB_LOGGED_IN.load(Ordering::SeqCst));
+        assert!(WEB_LOGIN_WATCH.load(Ordering::SeqCst));
         handle_ipc("{\"kind\":\"meta\",\"logged\":true}".to_string());
         assert!(WEB_LOGGED_IN.load(Ordering::SeqCst));
+        assert!(!WEB_LOGIN_WATCH.load(Ordering::SeqCst));
+        assert!(WEB_META_SEEN.load(Ordering::SeqCst));
         WEB_LOGGED_IN.store(false, Ordering::SeqCst);
+        WEB_META_SEEN.store(false, Ordering::SeqCst);
+        WEB_VISIBLE.store(false, Ordering::SeqCst);
+        WEB_WANT_VISIBLE.store(false, Ordering::SeqCst);
     }
 
     #[test]

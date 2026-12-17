@@ -14,7 +14,7 @@ namespace BetterRadio
         public override string ID => "BetterRadio";
         public override string Name => "BetterRadio";
         public override string Author => "ArtyomK";
-        public override string Version => "2.1.0";
+        public override string Version => "2.1.1";
         public override string Description
         {
             get
@@ -44,7 +44,7 @@ namespace BetterRadio
 
         private void Mod_Update()
         {
-            try { SpotifyStation.TickWebLoginWindowStatic(); } catch { }
+            try { SpotifyStation.TickStatic(); } catch { }
         }
 
         private void Mod_OnLoad()

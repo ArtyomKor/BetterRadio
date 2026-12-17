@@ -368,7 +368,7 @@ namespace BetterRadio
             {
                 _webLoginRequestedVisible = true;
                 _webLoginSeenVisible = false;
-                _webLoginRequestedAt = Time.time;
+                _webLoginRequestedAt = Time.realtimeSinceStartup;
             }
             else
             {
@@ -395,7 +395,7 @@ namespace BetterRadio
                     // WebView2; otherwise the fullscreen game minimizes.
                     SuspendWebLoginFullscreen();
                     _webLoginPendingAction = 1;
-                    _webLoginPendingTime = Time.time + 0.15f;
+                    _webLoginPendingTime = Time.realtimeSinceStartup + 0.15f;
                     return true;
                 }
                 ShowWebLoginNow();
@@ -417,37 +417,37 @@ namespace BetterRadio
                 _webLoginRequestedVisible = true;
                 _webLoginSeenVisible = true;
                 _webLoginPendingAction = 0;
-                _webLoginRequestedAt = Time.time;
+                _webLoginRequestedAt = Time.realtimeSinceStartup;
                 return true;
             }
             _webLoginRequestedVisible = false;
             _webLoginSeenVisible = false;
             _webLoginPendingAction = 2;
-            _webLoginPendingTime = Time.time + 0.1f;
+            _webLoginPendingTime = Time.realtimeSinceStartup + 0.1f;
             return false;
         }
 
-        internal static void TickWebLoginWindowStatic()
+        internal static void TickStatic()
         {
             SpotifyStation station = _activeInstance;
-            if (station != null) station.TickWebLoginWindow();
+            if (station != null) station.Tick();
         }
 
         private void TickWebLoginWindow()
         {
             try
             {
-                if (_webLoginPendingAction == 1 && Time.time >= _webLoginPendingTime)
+                if (_webLoginPendingAction == 1 && Time.realtimeSinceStartup >= _webLoginPendingTime)
                 {
                     _webLoginPendingAction = 0;
                     ShowWebLoginNow();
                 }
-                else if (_webLoginPendingAction == 2 && Time.time >= _webLoginPendingTime)
+                else if (_webLoginPendingAction == 2 && Time.realtimeSinceStartup >= _webLoginPendingTime)
                 {
                     if (!RustBridge.IsSpotifyWebVisible())
                         RestoreWebLoginFullscreen();
                     else
-                        _webLoginPendingTime = Time.time + 0.1f;
+                        _webLoginPendingTime = Time.realtimeSinceStartup + 0.1f;
                 }
                 if (_webLoginRequestedVisible)
                 {
@@ -456,7 +456,7 @@ namespace BetterRadio
                         _webLoginSeenVisible = true;
                     else if (_webLoginSeenVisible)
                         RestoreWebLoginFullscreen();
-                    else if (Time.time - _webLoginRequestedAt > 5f)
+                    else if (Time.realtimeSinceStartup - _webLoginRequestedAt > 5f)
                         RestoreWebLoginFullscreen();
                 }
             }
@@ -471,7 +471,7 @@ namespace BetterRadio
             {
                 bool webLogged = RustBridge.IsSpotifyWebLoggedIn();
                 if (webLogged) MarkWebLogin(true);
-                else if (RustBridge.IsSpotifyWebCheckDone()) MarkWebLogin(false);
+                else if (RustBridge.IsSpotifyWebMetaReceived()) MarkWebLogin(false);
             }
             catch { }
             string error = null;

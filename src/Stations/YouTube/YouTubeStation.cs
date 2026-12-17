@@ -39,7 +39,10 @@ namespace BetterRadio
 
         public override StationAvailability GetAvailability()
         {
-            return StationAvailability.Available;
+            lock (_sync)
+            {
+                return _playlist.Count > 0 ? StationAvailability.Available : StationAvailability.Unavailable;
+            }
         }
 
         public override bool HasCustomWindowContent { get { return true; } }
@@ -104,7 +107,7 @@ namespace BetterRadio
             lock (_sync)
             {
                 if (_playlist.Count == 0)
-                    return ErrorBatch("Open the YouTube window (F8), paste a playlist link and press Load.");
+                    return new TrackBatch();
                 items = new List<YouTubePlaylistItem>(_playlist);
                 selected = _selectedIndex >= 0 && _selectedIndex < items.Count ? _selectedIndex : 0;
             }
@@ -116,8 +119,6 @@ namespace BetterRadio
                 if (source == null || string.IsNullOrEmpty(source.VideoId)) continue;
                 batch.Add(source);
             }
-            if (batch.Tracks.Count == 0)
-                return ErrorBatch("No playable YouTube tracks in the playlist.");
             return batch;
         }
 

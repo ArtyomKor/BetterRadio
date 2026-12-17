@@ -1,6 +1,6 @@
 [package]
 name = "radio_core"
-version = "2.1.0"
+version = "2.1.1"
 description = "Native audio/network core for the BetterRadio mod (HTTP/TLS, audio decoding, Spotify WebView2 capture)"
 edition = "2024"
 license = "MIT"

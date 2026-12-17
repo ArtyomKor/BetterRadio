@@ -17,7 +17,7 @@ Outside these bands the vanilla radio (including atmospheric static) is untouche
 ## Features
 
 - **Common in-game window (F8)**: now playing, pause/skip/previous icon controls, and one chronological queue/history list for every `TrackListStation` (current track is highlighted and auto-scrolled; click any track to play it). The window has tabs for stations that opt in (`ShowInWindow`) and station-specific sections via the public `BuildWindowUi(StationWindowPanel)` API.
-- **YouTube**: paste a playlist/mix link in the common window (F8) and press Load; while the radio is tuned to YouTube, the playlist is shown in the unified queue/history list, any track can be clicked to play, and the playlist loops continuously with a random tune-in start. Audio is resolved and streamed directly without an account (preferring the iOS InnerTube producer client for reliable Range requests). The mod also advertises itself on the local network via DIAL/SSDP as **BetterRadio** and shows a YouTube **TV pairing code** in the window, so the YouTube mobile app can cast/control the station.
+- **YouTube**: paste a playlist/mix link in the common window (F8) and press Load; until a playlist is loaded the station is hidden from the car/home/portable channel cycles and never spams the console with reminders. While the radio is tuned to YouTube, the playlist is shown in the unified queue/history list, any track can be clicked to play, and the playlist loops continuously with a random tune-in start. Audio is resolved and streamed directly without an account (preferring the iOS InnerTube producer client for reliable Range requests). The mod also advertises itself on the local network via DIAL/SSDP as **BetterRadio** and shows a YouTube **TV pairing code** in the window, so the YouTube mobile app can cast/control the station.
 - **Yandex Music** without Plus limits: Device Flow login, continuous “My Wave” batches (all ~5 tracks from each rotor response), 100-track recent history deduplication, 2-second crossfade.
 - **Spotify (two modes)**: the legacy mode uses the official web player in WebView2 (cookies login); the Premium mode signs in with OAuth PKCE in the browser, checks the Premium subscription/API market via Spotify Web API, and controls playback with the official Web Playback SDK. Both keep account, recommendations/ads and Widevine DRM inside WebView2 and capture only the WebView2 process tree audio via Windows WASAPI Process Loopback. While playing, the WebView2 mixer volume is temporarily lowered to -80 dB (the float stream is still captured and amplified back in Rust) and restored on stop, so the music is audible only through the car radio.
 - **Native radio integration**: one shared 10-second stereo f32 ring buffer; streaming `AudioClip` (`stream = true`, 4096-frame buffer); transparent unity-gain output with a soft limiter only above 0.98; output through the game's `Static` AudioSource with vanilla loudness, 3D range/spatial blend and filters.
@@ -132,8 +132,8 @@ GitHub-hosted runners do not contain the game's managed assemblies, and GitHub A
 5. Push a version tag:
 
    ```powershell
-   git tag v2.1.0
-   git push origin v2.1.0
+   git tag v2.1.1
+   git push origin v2.1.1
    ```
 
    Before the first release (or after changing `Dockerfile`/`docker/**`/`native/Cargo.*`), run/verify the **Build container image** workflow: it bakes the game DLLs into the content-tagged GHCR image. Then `build.yml` pulls that exact image, creates a container, copies the repository sources into `/work`, compiles `radio_core.dll` with `cargo-xwin`, embeds it into `BetterRadio.dll` compiled against the baked game DLLs, copies `BetterRadio.dll` out, uploads the artifact, and attaches it to the GitHub Release for the tag. A tag build fails if the content-tagged image or the Yandex credentials are missing.
